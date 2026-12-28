@@ -1,0 +1,60 @@
+# عقارات العقبة
+
+منصة عقارية عربية (RTL) متخصصة في العقارات داخل العقبة فقط، مبنية باستخدام Streamlit وSupabase.
+
+## وظائف النسخة التطويرية
+
+- عرض العقارات المعتمدة فقط مع البحث حسب النوع والعملية والمنطقة والسعر.
+- استقبال إعلانات الملاك كطلبات مراجعة؛ لا يظهر أي إعلان قبل موافقة مدير.
+- حفظ بيانات المالك والعنوان التفصيلي في أعمدة خاصة لا تظهر للزوار.
+- رفع الصور إلى حاوية خاصة، وإصدار روابط موقعة مؤقتة بعد اعتماد العقار فقط.
+- تسجيل دخول الإدارة عبر Supabase Auth.
+- صلاحيات الإدارة من جدول admin_users، مع حساب تأسيسي بالبريد Amerbasuoni13@gmail.com.
+- استقبال طلبات الباحثين عن عقار وإظهار العقارات المطابقة داخل لوحة الإدارة.
+- استقبال استفسارات العملاء عن العقارات المنشورة.
+
+## إعداد Streamlit Secrets
+
+أضف القيم التالية في Streamlit Cloud → App → Settings → Secrets. لا تضع المفاتيح في ملفات GitHub:
+
+```toml
+SUPABASE_URL = "https://dbqjjxvftbvekjakzdkf.supabase.co"
+SUPABASE_PUBLISHABLE_KEY = "ضع_مفتاح_publishable_هنا"
+```
+
+يمكن استخدام SUPABASE_ANON_KEY بدلاً من SUPABASE_PUBLISHABLE_KEY إذا كان المشروع يستخدم مفتاح anon القديم.
+
+## إعداد أول مدير
+
+1. أنشئ مستخدماً في Supabase Authentication بالبريد Amerbasuoni13@gmail.com.
+2. أكمل تأكيد البريد الإلكتروني إذا كان مفعلاً.
+3. سجّل الدخول من قسم «دخول الإدارة» داخل التطبيق.
+4. بعد أول دخول ناجح، يحفظ التطبيق المستخدم تلقائياً في public.admin_users.
+
+لا يطلب التطبيق أو يحفظ service_role أو أي كلمة مرور داخل المستودع.
+
+## تشغيل محلياً
+
+```bash
+python -m venv .venv
+source .venv/bin/activate
+pip install -r Requirements.txt
+streamlit run App.py
+```
+
+## قاعدة البيانات
+
+تم تطبيق migrations التالية على مشروع Supabase dbqjjxvftbvekjakzdkf:
+
+- aqaba_v1_security_and_public_workflows
+- replace_admin_properties_view_with_guarded_rpc
+- limit_authenticated_property_reads_to_admins
+- secure_single_private_property_image_bucket
+- allow_private_address_on_owner_submission
+- reduce_public_image_policy_overlap
+
+RLS مفعّل على الجداول. لا تمنح anon صلاحية قراءة جدول properties بالكامل؛ القراءة العامة تمر من خلال published_properties وبأعمدة العرض فقط.
+
+## النشر
+
+هذا فرع تطوير واختبار. لا يتم دمجه في main أو نشره إلى التطبيق التجاري قبل استكمال الاختبارات وإضافة مفاتيح الاتصال إلى Secrets والتحقق من حساب المدير.
