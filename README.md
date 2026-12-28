@@ -19,13 +19,17 @@
 أضف القيم التالية في Streamlit Cloud → App → Settings → Secrets. لا تضع المفاتيح في ملفات GitHub:
 
 ```toml
-SUPABASE_URL = "https://dbqjjxvftbvekjakzdkf.supabase.co"
-SUPABASE_PUBLISHABLE_KEY = "ضع_مفتاح_publishable_هنا"
+AQABA_ENVIRONMENT = "staging"
+AQABA_PROJECT_REF = "YOUR_APPROVED_STAGING_REF"
+SUPABASE_URL = "https://YOUR_APPROVED_STAGING_REF.supabase.co"
+SUPABASE_PUBLISHABLE_KEY = "YOUR_STAGING_PUBLISHABLE_KEY"
 # رابط HTTPS الصحيح للنسخة المستضافة الحالية (معاينة أو إنتاج بعد الموافقة):
 PUBLIC_APP_URL = "https://your-preview.example.invalid/"
 # اختياري: رقم التواصل التجاري المعتمد بصيغة دولية دون +، لا رقم المالك:
 # CONTACT_WHATSAPP_NUMBER = "9627XXXXXXXX"
 ```
+
+تتوقف النسخة قبل إنشاء اتصال إذا غاب أي إعداد ضروري أو لم يطابق العنوان المشروع المعتمد. قائمة `APPROVED_STAGING_REFS` في `deployment_config.py` فارغة عمداً حتى تجهيز مشروع اختبار مستقل والتحقق من أنه لا يحتوي على بيانات حقيقية؛ يضاف معرّفه بتعديل مراجع على فرع التطوير. لا تستخدم إعدادات الإنتاج في المعاينة. بعد موافقة النشر المستقلة فقط، يتطلب الإنتاج `AQABA_ENVIRONMENT = "production"` و`AQABA_PROJECT_REF` المطابق لمعرف مشروع الإنتاج و`SUPABASE_URL` الصريح و`AQABA_PRODUCTION_CONFIRM` بالقيمة `production:<project-ref>`. المفاتيح السرية وصلاحية service_role مرفوضة في التطبيق.
 
 عند عدم ضبط PUBLIC_APP_URL لا تظهر أدوات المشاركة أو الاستفسار عبر واتساب. تأكد أن الرابط يخص النسخة التي تستخدمها، لا رابط الإنتاج في بيئة المعاينة. يفتح زر واتساب نافذة يختار المستخدم منها المستلم أو المجموعة وإرسال الرسالة بنفسه؛ ويمكن نسخ النص والرابط لنشرهما يدوياً في فيسبوك. لا يوجد ربط آلي بـ Meta في هذا الإصدار بعد.
 
