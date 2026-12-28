@@ -1,0 +1,73 @@
+name: Isolated Supabase integration
+
+on:
+  push:
+    branches:
+      - feature/aqaba-real-estate-v1
+    paths:
+      - '.github/workflows/supabase-isolated.yml'
+      - 'scripts/local_supabase_smoke.py'
+      - 'scripts/staging_smoke.py'
+      - 'supabase/changes/isolated_staging_replay_review.sql'
+      - 'supabase/changes/whatsapp_intake_review.sql'
+
+permissions:
+  contents: read
+
+jobs:
+  isolated-supabase:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.79.0
+      - name: Create isolated stack in runner temp directory
+        shell: bash
+        run: |
+          set -euo pipefail
+          unset SUPABASE_ACCESS_TOKEN SUPABASE_DB_PASSWORD SUPABASE_URL SUPABASE_SERVICE_ROLE_KEY SUPABASE_SECRET_KEY
+          project="aqaba-ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          dir="$(mktemp -d "$RUNNER_TEMP/aqaba-supabase.XXXXXXXX")"
+          echo "LOCAL_STACK_DIR=$dir" >> "$GITHUB_ENV"
+          echo "AQABA_LOCAL_E2E=$project" >> "$GITHUB_ENV"
+          cd "$dir"
+          supabase init
+          python -c 'import os,re,pathlib; p=pathlib.Path("supabase/config.toml"); s=p.read_text(); s,n=re.subn(r"(?m)^project_id *=.*$", "project_id = \"aqaba-ci-" + os.environ["GITHUB_RUN_ID"] + "-" + os.environ["GITHUB_RUN_ATTEMPT"] + "\"", s); assert n==1; p.write_text(s)'
+          test ! -e supabase/.temp/project-ref
+          if docker inspect "supabase_db_$project" >/dev/null 2>&1; then echo "Refusing existing database container"; exit 1; fi
+          # Local CLI-generated credentials only. Suppress startup output, which can contain keys.
+          umask 077
+          if ! supabase start > "$dir/start.log" 2>&1; then echo "Local Supabase start failed"; exit 1; fi
+          supabase status -o json > "$dir/status.json"
+          echo "PASS: fresh local Supabase stack"
+      - name: Replay schema and WhatsApp RPC on local Unix socket
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_ACTIONS" = true
+          test "$AQABA_LOCAL_E2E" = "aqaba-ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          db="supabase_db_$AQABA_LOCAL_E2E"
+          test "$(docker inspect --format '{{.Name}}' "$db")" = "/$db"
+          docker exec -i -e PGOPTIONS='-c aqaba.isolated_ci=yes' "$db" psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 < supabase/changes/isolated_staging_replay_review.sql
+          docker exec -i "$db" psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 < supabase/changes/whatsapp_intake_review.sql
+          docker exec "$db" psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 -c "notify pgrst, 'reload schema';"
+          echo "PASS: full replay and inbox RPC"
+      - name: Exercise real local Auth REST Storage
+        run: python scripts/local_supabase_smoke.py "$LOCAL_STACK_DIR/status.json"
+      - name: Destroy disposable local stack
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -n "${LOCAL_STACK_DIR:-}" && "$LOCAL_STACK_DIR" == "$RUNNER_TEMP"/aqaba-supabase.* ]]; then
+            cd "$LOCAL_STACK_DIR"
+            supabase stop --no-backup >/dev/null 2>&1
+            rm -rf -- "$LOCAL_STACK_DIR"
+          fi
