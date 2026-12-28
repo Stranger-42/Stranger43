@@ -1,0 +1,50 @@
+name: WhatsApp PostgreSQL integration
+
+on:
+  push:
+    branches:
+      - feature/aqaba-real-estate-v1
+    paths:
+      - "supabase/changes/whatsapp_intake_review.sql"
+      - "scripts/ci_whatsapp_*.sql"
+      - ".github/workflows/whatsapp-postgres.yml"
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "supabase/changes/whatsapp_intake_review.sql"
+      - "scripts/ci_whatsapp_*.sql"
+      - ".github/workflows/whatsapp-postgres.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  postgres-intake:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: synthetic-ci-only-not-a-real-secret
+          POSTGRES_DB: aqaba_ci
+        options: >-
+          --health-cmd "pg_isready -U postgres -d aqaba_ci"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Apply reviewed draft to disposable PostgreSQL only
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          test -n "$PG_CONTAINER"
+          docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres -d aqaba_ci < scripts/ci_whatsapp_fixture.sql
+          docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres -d aqaba_ci < supabase/changes/whatsapp_intake_review.sql
+          docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres -d aqaba_ci < scripts/ci_whatsapp_assertions.sql
