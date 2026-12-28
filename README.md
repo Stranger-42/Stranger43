@@ -38,7 +38,7 @@ SUPABASE_PUBLISHABLE_KEY = "ضع_مفتاح_publishable_هنا"
 ```bash
 python -m venv .venv
 source .venv/bin/activate
-pip install -r Requirements.txt
+pip install -r requirements.txt
 streamlit run App.py
 ```
 
