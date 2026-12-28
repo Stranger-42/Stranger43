@@ -1,0 +1,26 @@
+name: Validate Aqaba Real Estate
+
+on:
+  push:
+    branches:
+      - feature/aqaba-real-estate-v1
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Compile application
+        run: python -m py_compile App.py
+      - name: Install pinned dependencies
+        run: python -m pip install --upgrade pip && pip install -r Requirements.txt
+      - name: Verify runtime imports
+        run: python -c "import streamlit, supabase; print('Dependencies OK')"
