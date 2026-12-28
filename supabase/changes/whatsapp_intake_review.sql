@@ -124,13 +124,13 @@ begin
     media:=item->>'media_id';
 
     if provider_account !~ '^[0-9]{1,128}$' or provider_phone !~ '^[0-9]{1,128}$'
-       or provider_id !~ '^[A-Za-z0-9_.:=+\-]{1,512}$'
-       or sender !~ '^[A-Za-z0-9_.:=+\-]{1,512}$'
+       or char_length(provider_id) not between 1 and 512 or provider_id !~ '^[-A-Za-z0-9_.:=+]+$'
+       or char_length(sender) not between 1 and 512 or sender !~ '^[-A-Za-z0-9_.:=+]+$'
        or msg_kind not in ('text','image','audio')
        or (item->>'timestamp') !~ '^[0-9]{1,12}$'
        or char_length(msg_text)>4096
        or (msg_kind='text' and media<>'')
-       or (msg_kind in ('image','audio') and media !~ '^[A-Za-z0-9_.:=+\-]{1,512}$')
+       or (msg_kind in ('image','audio') and (char_length(media) not between 1 and 512 or media !~ '^[-A-Za-z0-9_.:=+]+$'))
     then
       raise exception 'Invalid intake values' using errcode='22023';
     end if;
