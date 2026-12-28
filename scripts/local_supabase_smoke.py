@@ -1,0 +1,131 @@
+"""GitHub-hosted disposable Supabase integration test (never a remote target)."""
+import base64
+from concurrent.futures import ThreadPoolExecutor
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import subprocess
+import sys
+import time
+import uuid
+
+from staging_smoke import API, exercise, require
+
+
+def claim_role(key):
+    try:
+        payload = key.split(".")[1]
+        return json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))["role"]
+    except (IndexError, ValueError, KeyError):
+        return None
+
+
+def local_config():
+    require(os.environ.get("GITHUB_ACTIONS") == "true", "GitHub Actions required.")
+    run_id = os.environ.get("GITHUB_RUN_ID", "")
+    attempt = os.environ.get("GITHUB_RUN_ATTEMPT", "")
+    require(re.fullmatch(r"[0-9]+", run_id) and re.fullmatch(r"[0-9]+", attempt), "Missing runner identity.")
+    project = f"aqaba-ci-{run_id}-{attempt}"
+    require(os.environ.get("AQABA_LOCAL_E2E") == project, "Explicit local test confirmation required.")
+    container = f"supabase_db_{project}"
+    actual = subprocess.check_output(["docker", "inspect", "--format", "{{.Name}}", container], text=True).strip()
+    require(actual == "/" + container, "Unexpected local database container.")
+    config = json.loads(Path(sys.argv[1]).read_text())
+    require(config.get("API_URL") in ("http://127.0.0.1:54321", "http://localhost:54321"), "Local API URL required.")
+    anon, service = config.get("ANON_KEY", ""), config.get("SERVICE_ROLE_KEY", "")
+    require(claim_role(anon) == "anon" and claim_role(service) == "service_role", "Expected locally generated test JWTs.")
+    # Never allow proxy routing for loopback requests.
+    for name in list(os.environ):
+        if name.lower() in ("http_proxy", "https_proxy", "all_proxy"):
+            os.environ.pop(name)
+    return "http://127.0.0.1:54321", anon, service, container
+
+
+def run():
+    url, anon_key, service_key, container = local_config()
+    anon = API(url, anon_key, anon_key)
+    server = API(url, service_key, service_key)
+    # The local Auth server creates confirmed, disposable users. No real email is sent.
+    accounts = {}
+    for role in ("active", "inactive", "ordinary"):
+        email = f"{role}-{uuid.uuid4().hex}@example.com"
+        password = secrets.token_urlsafe(24)
+        status, user = server.call("POST", "/auth/v1/admin/users",
+            {"email": email, "password": password, "email_confirm": True})
+        require(status in (200, 201) and user and user.get("id"), f"Local Auth fixture creation failed: {role} ({status})")
+        uid = str(uuid.UUID(user["id"]))
+        accounts[role] = (email, password, uid)
+    active, inactive = accounts["active"][2], accounts["inactive"][2]
+    sql = f"insert into public.admin_users(user_id, active) values ('{active}', true), ('{inactive}', false);"
+    subprocess.run(["docker", "exec", "-i", container, "psql", "-X", "-U", "postgres", "-d", "postgres", "-v", "ON_ERROR_STOP=1"],
+                   input=sql, text=True, check=True)
+    # Cache reload can be asynchronous. Require actual PostgREST response.
+    for _ in range(20):
+        status, _ = anon.rest("GET", "published_properties", {"select": "id", "limit": "1"})
+        if status == 200:
+            break
+        time.sleep(1)
+    require(status == 200, f"PostgREST schema unavailable ({status})")
+
+    sessions = {}
+    for role, (email, password, _) in accounts.items():
+        status, session = anon.call("POST", "/auth/v1/token?grant_type=password", {"email": email, "password": password})
+        require(status == 200 and session and session.get("access_token"), f"Local Auth login failed: {role} ({status})")
+        sessions[role] = API(url, anon_key, session["access_token"])
+    print("PASS: real local Auth fixture creation and three logins", flush=True)
+
+    def check_roles(anonymous, manager, pid, fields):
+        for role in ("ordinary", "inactive"):
+            api = sessions[role]
+            status, result = api.rest("GET", "properties", {"select": "id,owner_contact_phone", "id": "eq." + pid})
+            require(status in (401, 403) or (status == 200 and result == []), f"{role} read pending private data")
+            status, _ = api.rest("PATCH", "properties", {"id": "eq." + pid}, {"status": "approved"}, prefer="return=minimal")
+            require(status in (200, 204, 400, 401, 403), f"Unexpected {role} approval response ({status})")
+            status, _ = api.rest("POST", "properties", body={**fields, "id": str(uuid.uuid4()), "status": "approved"}, prefer="return=minimal")
+            require(status in (400, 401, 403), f"{role} could insert an approved listing")
+            uid = accounts[role][2]
+            status, _ = api.rest("PATCH", "admin_users", {"user_id": "eq." + uid}, {"active": True}, prefer="return=minimal")
+            require(status in (200, 204, 400, 401, 403), f"Unexpected {role} membership update ({status})")
+            status, _ = api.rest("POST", "admin_users", body={"user_id": uid, "active": True}, prefer="return=minimal")
+            require(status in (400, 401, 403, 409), f"{role} could insert privileged membership")
+            status, rows = manager.rest("GET", "admin_users", {"select": "active", "user_id": "eq." + uid})
+            require(status == 200 and (rows == [] if role == "ordinary" else rows == [{"active": False}]), f"{role} escalated membership")
+            status, rows = manager.rest("GET", "properties", {"select": "status,owner_contact_phone", "id": "eq." + pid})
+            require(status == 200 and rows and rows[0]["status"] == "pending" and rows[0]["owner_contact_phone"] == fields["owner_contact_phone"],
+                    f"{role} bypassed pending approval or manager cannot review private details")
+        print("PASS: ordinary and inactive accounts cannot view pending private data, publish or self-promote", flush=True)
+
+    exercise(url, anon_key, accounts["active"][0], accounts["active"][1], anon_token=anon_key, check_roles=check_roles)
+
+    item = {"account_id": "100", "phone_number_id": "200", "message_id": "wamid.fixture." + uuid.uuid4().hex,
+            "sender_id": "0000000000", "kind": "text", "timestamp": 1798470000,
+            "text": "Synthetic listing for test only", "media_id": ""}
+    def rpc(api, items):
+        return api.call("POST", "/rest/v1/rpc/store_whatsapp_intake", {"p_messages": items})
+    for api in (anon, sessions["ordinary"], sessions["inactive"], sessions["active"]):
+        status, _ = rpc(api, [item])
+        require(status in (401, 403, 404), f"Unprivileged RPC unexpectedly allowed ({status})")
+    # Separate clients make overlapping delivery requests through real PostgREST.
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(lambda _: rpc(API(url, service_key, service_key), [item]), range(2)))
+    require(all(status == 200 and result == 1 for status, result in results), "Concurrent duplicate intake was not acknowledged")
+    manager = sessions["active"]
+    status, records = manager.rest("GET", "whatsapp_messages", {"select": "id,message_text,processing_status", "wa_message_id": "eq." + item["message_id"]})
+    require(status == 200 and len(records) == 1 and records[0]["processing_status"] == "received"
+            and records[0]["message_text"] == item["text"], "Concurrent replay created duplicates or altered the source")
+    for api in (anon, sessions["ordinary"], sessions["inactive"]):
+        status, rows = api.rest("GET", "whatsapp_messages", {"select": "id,message_text", "wa_message_id": "eq." + item["message_id"]})
+        require(status in (401, 403) or (status == 200 and rows == []), "Private inbox leaked")
+    new = {**item, "message_id": "wamid.fixture." + uuid.uuid4().hex}
+    status, _ = rpc(server, [new, {**item, "text": "Different contents"}])
+    require(status == 409, f"Conflicting replay was not rejected ({status})")
+    status, rows = manager.rest("GET", "whatsapp_messages", {"select": "id", "wa_message_id": "eq." + new["message_id"]})
+    require(status == 200 and rows == [], "Failed batch did not roll back")
+    print("PASS: real PostgREST WhatsApp RPC authorization, concurrent replay, privacy and atomic rollback", flush=True)
+    print("PASS: isolated Supabase Auth + REST + Storage integration", flush=True)
+
+
+if __name__ == "__main__":
+    run()
