@@ -1,461 +1,294 @@
-import base64
+import os
+import uuid
+from datetime import datetime, timezone
 from pathlib import Path
+
 import streamlit as st
+from supabase import Client, create_client
 
-# 1. إعدادات الصفحة الأساسية
-st.set_page_config(
-    page_title="عقارات العقبة",
-    page_icon="🏢",
-    layout="centered"
-)
-
-# 2. تنسيق CSS للهوية الكحلية والذهبية ودعم RTL وتجاوب الموبايل
+st.set_page_config(page_title="عقارات العقبة", page_icon="🏡", layout="wide")
 st.markdown("""
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap');
-
-html, body, [class*="css"] {
-    font-family: 'Cairo', sans-serif !important;
-    direction: rtl;
-    overflow-x: hidden !important;
-}
-
-.stApp {
-    background-color: #f8f6f0;
-    overflow-x: hidden !important;
-}
-
-.block-container {
-    padding-top: 3.2rem !important;
-    padding-bottom: 2.5rem !important;
-    padding-left: 0.75rem !important;
-    padding-right: 0.75rem !important;
-    max-width: 100% !important;
-}
-
-/* إبقاء الأعمدة متجاورة داخل عرض الشاشة */
-div[data-testid="stHorizontalBlock"] {
-    display: flex !important;
-    flex-direction: row !important;
-    flex-wrap: nowrap !important;
-    gap: 6px !important;
-    width: 100% !important;
-}
-
-div[data-testid="stHorizontalBlock"] > div[data-testid="stColumn"],
-div[data-testid="stHorizontalBlock"] > div[data-testid="column"] {
-    flex: 1 1 0px !important;
-    min-width: 0 !important;
-}
-
-/* بطاقة قسم مدمجة */
-.category-card {
-    background-color: #ffffff;
-    border: 1.2px solid #d4af37;
-    border-radius: 12px;
-    padding: 8px 2px 6px 2px;
-    text-align: center;
-    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.04);
-    margin-bottom: 5px;
-    height: 82px;
-    display: flex;
-    flex-direction: column;
-    justify-content: center;
-    align-items: center;
-}
-
-.category-icon {
-    font-size: 20px;
-    line-height: 1.1;
-    margin-bottom: 4px;
-}
-
-.category-name {
-    color: #0b2239 !important;
-    font-size: 11px;
-    font-weight: 700;
-    line-height: 1.2;
-    white-space: nowrap;
-}
-
-.gold-divider {
-    height: 1.5px;
-    width: 50%;
-    background: linear-gradient(90deg, transparent, #d4af37, transparent);
-    margin: 4px auto 0 auto;
-}
-
-/* أزرار التطبيق بالهوية الكحلية والذهبية */
-div[data-testid="stButton"],
-div.stButton > button {
-    width: 100% !important;
-}
-
-div.stButton > button {
-    background-color: #0b2239 !important;
-    color: #f3d27a !important;
-    border: 1px solid #d4af37 !important;
-    border-radius: 8px !important;
-    font-size: 11px !important;
-    font-weight: 700 !important;
-    padding: 4px 6px !important;
-    min-height: 30px !important;
-    transition: 0.2s;
-}
-
-div.stButton > button:hover {
-    background-color: #d4af37 !important;
-    color: #0b2239 !important;
-}
-
-/* صندوق الفلاتر الرئيسي */
-.filter-box {
-    background: linear-gradient(135deg, #0b2239 0%, #143352 100%);
-    border: 1.5px solid #d4af37;
-    border-radius: 14px;
-    padding: 12px;
-    margin-top: 12px;
-    margin-bottom: 14px;
-    box-shadow: 0 4px 12px rgba(11, 34, 57, 0.12);
-}
-
-.filter-title {
-    color: #f3d27a !important;
-    font-size: 14px;
-    font-weight: 800;
-    margin-bottom: 8px;
-}
-
-/* تسميات حقول الإدخال داخل الفلاتر */
-.filter-box label,
-.filter-box .stMarkdown p {
-    color: #ffffff !important;
-    font-size: 12px !important;
-    font-weight: 700 !important;
-}
-
-/* بطاقة عرض العقار */
-.property-card {
-    background-color: #ffffff;
-    border-right: 4px solid #d4af37;
-    border-top: 1px solid #e7dec0;
-    border-bottom: 1px solid #e7dec0;
-    border-left: 1px solid #e7dec0;
-    border-radius: 12px;
-    padding: 12px 14px;
-    margin-bottom: 10px;
-    box-shadow: 0 2px 8px rgba(11, 34, 57, 0.05);
-}
-
-.property-header {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 8px;
-    margin-bottom: 6px;
-}
-
-.property-title {
-    color: #0b2239 !important;
-    font-size: 15px;
-    font-weight: 800;
-    margin: 0;
-}
-
-.property-price {
-    background-color: #0b2239;
-    color: #f3d27a !important;
-    border: 1px solid #d4af37;
-    padding: 3px 10px;
-    border-radius: 20px;
-    font-size: 12px;
-    font-weight: 700;
-    white-space: nowrap;
-}
-
-.property-meta {
-    color: #4b5d6e !important;
-    font-size: 12px;
-    font-weight: 600;
-    margin-bottom: 6px;
-}
-
-.property-desc {
-    color: #222222 !important;
-    font-size: 13px;
-    line-height: 1.5;
-    margin: 0;
-}
+html,body,[class*="css"]{font-family:'Cairo',sans-serif;direction:rtl}
+.stApp{background:#f7f5ef}.block-container{max-width:1180px;padding-top:1.2rem}
+[data-testid="stSidebar"]{background:#0b2239}[data-testid="stSidebar"] *{color:#f7f5ef}
+.hero{background:linear-gradient(120deg,#0b2239,#173d5c);border:1px solid #d4af37;border-radius:16px;padding:20px;color:white;margin-bottom:16px}
+.hero h1{color:#f3d27a;margin:0 0 6px}.hero p{margin:0}.section{color:#0b2239;font-size:21px;font-weight:800;margin:12px 0}
+div.stButton>button,div[data-testid="stFormSubmitButton"]>button{background:#0b2239;color:#f3d27a;border:1px solid #d4af37;border-radius:9px;font-weight:700;min-height:40px}
+div[data-testid="stForm"]{background:white;border:1px solid #e5dcc4;border-radius:12px;padding:14px}
 </style>
 """, unsafe_allow_html=True)
 
-# 3. تهيئة الحالة في الجلسة
-if "selected_category" not in st.session_state:
-    st.session_state.selected_category = "الكل"
+AREAS = ["المنطقة الرابعة","المنطقة الخامسة","المنطقة السادسة","المنطقة السابعة","المنطقة الثامنة","المنطقة التاسعة","المنطقة العاشرة","المنطقة الحادية عشرة","الكرامة","أم ملقان الشمالية","أم ملقان الغربية","المركزية الشمالية","المركزية الجنوبية","منطقة قابوس","المحدود","العالمية","الشرقية","الغربية","الشاطئ","البلد","صلاح الدين","السهل الشمالي","المهندسين","الكورنيش","السوق"]
+PT = {"أرض":"land","شقة":"apartment","محل تجاري":"shop"}
+PT_AR = {v:k for k,v in PT.items()}
+TT = {"بيع":"sale","إيجار":"rent"}
+TT_AR = {v:k for k,v in TT.items()}
+ADMIN_EMAIL = "amerbasuoni13@gmail.com"
+IMG_TYPES = {"image/jpeg","image/png","image/webp"}
 
-if "sample_listings" not in st.session_state:
-    st.session_state.sample_listings = [
-        {
-            "title": "شقة تشطيب سوبر ديلوكس قرب الكورنيش",
-            "category": "شقق للبيع",
-            "area": "الكورنيش",
-            "floor": 3,
-            "price": 85000,
-            "desc": "3 غرف نوم، صالة واسعة، إطلالة جميلة ومصعد حديث."
-        },
-        {
-            "title": "شقة للإيجار مفروشة في المنطقة الخامسة",
-            "category": "شقق للإيجار",
-            "area": "المنطقة الخامسة",
-            "floor": 2,
-            "price": 450,
-            "desc": "غرفتين وصالة، موقع هادئ وقريب من الخدمات."
-        },
-        {
-            "title": "محل تجاري بواجهة مميزة على السوق",
-            "category": "محلات تجارية للبيع",
-            "area": "السوق",
-            "floor": 0,
-            "price": 120000,
-            "desc": "مناسب لمعرض أو مكتب تجاري بحركة مرور عالية."
-        },
-        {
-            "title": "محل للإيجار في البلد",
-            "category": "محلات تجارية للإيجار",
-            "area": "البلد",
-            "floor": 0,
-            "price": 600,
-            "desc": "مساحة عملية وواجهة زجاجية جاهزة للاستلام."
-        },
-        {
-            "title": "أرض سكنية منظمة في المنطقة الثامنه",
-            "category": "أرض للبيع",
-            "area": "المنطقة الثامنه",
-            "floor": None,
-            "price": 95000,
-            "desc": "شارع معبد وجميع الخدمات متوفرة بالقرب من القطعة."
-        },
-        {
-            "title": "شقة طابق أرضي بمدخل مستقل في صلاح الدين",
-            "category": "شقق للبيع",
-            "area": "صلاح الدين",
-            "floor": 0,
-            "price": 68000,
-            "desc": "مناسبة للعائلات وكبار السن مع ترس صغير."
-        },
-    ]
 
-# 4. تحميل وعرض صورة البانر
-def load_image_base64(image_path: str) -> str | None:
-    p = Path(image_path)
-    if not p.exists():
-        return None
-    return base64.b64encode(p.read_bytes()).decode("utf-8")
+def secret(key, default=None):
+    value = os.getenv(key)
+    if value: return value
+    try: return st.secrets.get(key, default)
+    except Exception: return default
 
-img_b64 = load_image_base64("banner.jpg")
 
-if img_b64:
-    st.markdown(f"""
-    <div style="
-        border-radius: 14px;
-        overflow: hidden;
-        border: 2px solid #d4af37;
-        box-shadow: 0 4px 12px rgba(11, 34, 57, 0.15);
-        margin-bottom: 12px;
-        width: 100%;
-    ">
-        <img src="data:image/jpeg;base64,{img_b64}"
-             style="width: 100%; height: auto; display: block;"
-             alt="عقارات العقبة" />
-    </div>
-    """, unsafe_allow_html=True)
-else:
-    st.warning("لم يتم العثور على banner.jpg في المجلد الرئيسي للمستودع.")
+def client_for_session() -> Client | None:
+    url = secret("SUPABASE_URL", "https://dbqjjxvftbvekjakzdkf.supabase.co")
+    key = secret("SUPABASE_PUBLISHABLE_KEY") or secret("SUPABASE_ANON_KEY")
+    if not url or not key: return None
+    client = create_client(url, key)
+    access, refresh = st.session_state.get("access_token"), st.session_state.get("refresh_token")
+    if access and refresh:
+        try:
+            client.auth.set_session(access, refresh)
+            session = client.auth.get_session()
+            if session:
+                st.session_state.access_token, st.session_state.refresh_token = session.access_token, session.refresh_token
+        except Exception:
+            for k in ("access_token","refresh_token","user_id","user_email"): st.session_state.pop(k, None)
+    return client
 
-# 5. بيانات البطاقات الستة
-categories = [
-    {"id": "أرض للبيع", "icon": "🌱", "title": "أرض للبيع"},
-    {"id": "شقق للبيع", "icon": "🏢", "title": "شقق للبيع"},
-    {"id": "محلات تجارية للبيع", "icon": "🏪", "title": "محلات للبيع"},
-    {"id": "إضافة إعلان", "icon": "📢", "title": "إضافة إعلان"},
-    {"id": "شقق للإيجار", "icon": "🏘️", "title": "شقق للإيجار"},
-    {"id": "محلات تجارية للإيجار", "icon": "🔑", "title": "محلات للإيجار"},
-]
 
-for row_start in range(0, len(categories), 3):
-    cols = st.columns(3)
-    for idx, col in enumerate(cols):
-        item = categories[row_start + idx]
-        with col:
-            st.markdown(f"""
-            <div class="category-card">
-                <div class="category-icon">{item['icon']}</div>
-                <div class="category-name">{item['title']}</div>
-                <div class="gold-divider"></div>
-            </div>
-            """, unsafe_allow_html=True)
+def money(value, rent=False):
+    try: return f"{float(value):,.0f} د.أ" + (" / شهر" if rent else "")
+    except (TypeError, ValueError): return "السعر عند التواصل"
 
-            if st.button("اختيار ❮", key=f"btn_{item['id']}"):
-                st.session_state.selected_category = item["id"]
 
-# 6. قائمة مناطق العقبة
-areas_list = [
-    "الكل",
-    "المنطقة الرابعة",
-    "المنطقة الخامسة",
-    "المنطقة السادسة",
-    "المنطقة السابعة",
-    "المنطقة الثامنه",
-    "المنطقة التاسعة",
-    "المنطقة العاشرة",
-    "المنطقة الحادي عشر",
-    "الكرامة",
-    "ام ملقان الشمالية",
-    "ام ملقان الغربية",
-    "المركزية الشمالية",
-    "المركزية الجنوبية",
-    "منطقة قابوس",
-    "المحدود",
-    "العالمية",
-    "الشرقيه",
-    "الغربية",
-    "الشاطيء",
-    "البلد",
-    "صلاح الدين",
-    "السهل الشمالي",
-    "المهندسين",
-    "الكورنيش",
-    "السوق",
-]
+def is_admin(sb):
+    email, uid = st.session_state.get("user_email", "").lower(), st.session_state.get("user_id")
+    if email == ADMIN_EMAIL:
+        if uid and not st.session_state.get("bootstrap_saved"):
+            try:
+                sb.table("admin_users").upsert({"user_id":uid,"display_name":"مدير المنصة","active":True},on_conflict="user_id").execute()
+                st.session_state.bootstrap_saved = True
+            except Exception: pass
+        return True
+    if not uid: return False
+    try:
+        return bool(sb.table("admin_users").select("user_id").eq("user_id",uid).eq("active",True).limit(1).execute().data)
+    except Exception: return False
 
-# 7. شريط البحث والفلاتر
-st.markdown('<div class="filter-box">', unsafe_allow_html=True)
-st.markdown('<div class="filter-title">🔎 البحث وتصفية العقارات</div>', unsafe_allow_html=True)
 
-search_query = st.text_input(
-    "ابحث بكلمة مفتاحية",
-    placeholder="مثال: إطلالة، أرضي، مفروشة، السوق..."
-)
-
-f_col1, f_col2 = st.columns(2)
-with f_col1:
-    selected_area = st.selectbox("المنطقة", areas_list, index=0)
-
-with f_col2:
-    floor_options = ["الكل", "أرضي (0)", "1", "2", "3", "4", "5+"]
-    selected_floor = st.selectbox("رقم الطابق", floor_options, index=0)
-
-p_col1, p_col2, p_col3 = st.columns(3)
-with p_col1:
-    min_price = st.number_input("السعر من (د.أ)", min_value=0, value=0, step=500)
-with p_col2:
-    max_price = st.number_input("السعر إلى (د.أ)", min_value=0, value=0, step=500)
-with p_col3:
-    sort_by = st.selectbox("الترتيب", ["الأحدث", "الأقل سعراً", "الأعلى سعراً"], index=0)
-
-b_col1, b_col2 = st.columns(2)
-with b_col1:
-    if st.button("عرض جميع الأقسام"):
-        st.session_state.selected_category = "الكل"
-        st.rerun()
-with b_col2:
-    st.markdown(
-        f"<div style='color:#f3d27a; font-size:12px; font-weight:700; padding-top:6px; text-align:center;'>"
-        f"القسم: {st.session_state.selected_category}</div>",
-        unsafe_allow_html=True
-    )
-
-st.markdown('</div>', unsafe_allow_html=True)
-
-# 8. نموذج إضافة إعلان سريع عند اختيار "إضافة إعلان"
-if st.session_state.selected_category == "إضافة إعلان":
-    with st.expander("📢 إضافة إعلان عقاري جديد", expanded=True):
-        with st.form("add_listing_form", clear_on_submit=True):
-            new_title = st.text_input("عنوان الإعلان")
-            new_cat = st.selectbox(
-                "نوع القسم",
-                ["أرض للبيع", "شقق للبيع", "محلات تجارية للبيع", "شقق للإيجار", "محلات تجارية للإيجار"]
-            )
-            new_area = st.selectbox("المنطقة", areas_list[1:])
-            new_floor = st.number_input("رقم الطابق (0 للأرضي أو الأراضي)", min_value=0, max_value=30, value=0)
-            new_price = st.number_input("السعر (د.أ)", min_value=1, value=50000, step=100)
-            new_desc = st.text_area("تفاصيل العقار")
-            submitted = st.form_submit_button("نشر الإعلان")
-            if submitted and new_title.strip():
-                st.session_state.sample_listings.insert(0, {
-                    "title": new_title.strip(),
-                    "category": new_cat,
-                    "area": new_area,
-                    "floor": None if new_cat == "أرض للبيع" else int(new_floor),
-                    "price": int(new_price),
-                    "desc": new_desc.strip() or "عقار مميز في العقبة."
-                })
-                st.session_state.selected_category = new_cat
-                st.success("تمت إضافة الإعلان بنجاح!")
+def admin_login(sb):
+    with st.sidebar.expander("🔐 دخول الإدارة"):
+        if st.session_state.get("user_id"):
+            st.write(st.session_state.get("user_email"))
+            if st.button("تسجيل الخروج"):
+                try: sb.auth.sign_out()
+                except Exception: pass
+                for k in ("access_token","refresh_token","user_id","user_email","bootstrap_saved"): st.session_state.pop(k,None)
                 st.rerun()
+        else:
+            with st.form("login"):
+                email=st.text_input("البريد الإلكتروني")
+                password=st.text_input("كلمة المرور",type="password")
+                go=st.form_submit_button("دخول")
+            if go:
+                try:
+                    res=sb.auth.sign_in_with_password({"email":email.strip(),"password":password})
+                    st.session_state.access_token=res.session.access_token
+                    st.session_state.refresh_token=res.session.refresh_token
+                    st.session_state.user_id=res.user.id
+                    st.session_state.user_email=res.user.email or email.strip().lower()
+                    st.rerun()
+                except Exception: st.error("تعذر الدخول. تحقق من بيانات الحساب وتأكيد البريد.")
 
-# 9. تطبيق التصفية والترتيب
-active_cat = st.session_state.selected_category
-filtered = []
 
-for item in st.session_state.sample_listings:
-    # تصفية القسم (إذا لم يكن الكل أو إضافة إعلان)
-    if active_cat not in ("الكل", "إضافة إعلان") and item["category"] != active_cat:
-        continue
+def signed_image(sb, bucket, path, seconds=3600):
+    try:
+        result=sb.storage.from_(bucket).create_signed_url(path,seconds)
+        return result.get("signedURL") or result.get("signedUrl")
+    except Exception: return None
 
-    # تصفية المنطقة
-    if selected_area != "الكل" and item["area"] != selected_area:
-        continue
 
-    # تصفية الطابق
-    if selected_floor != "الكل":
-        if item["floor"] is None:
-            continue
-        if selected_floor == "أرضي (0)" and item["floor"] != 0:
-            continue
-        elif selected_floor == "5+" and item["floor"] < 5:
-            continue
-        elif selected_floor not in ("أرضي (0)", "5+") and item["floor"] != int(selected_floor):
-            continue
+def submit_listing(sb, data, files):
+    pid=str(uuid.uuid4())
+    sb.table("properties").insert({"id":pid,**data}).execute()
+    errors=[]
+    for i,f in enumerate(files or []):
+        if f.type not in IMG_TYPES or len(f.getvalue())>8*1024*1024:
+            errors.append(f.name); continue
+        ext=Path(f.name).suffix.lower() or {"image/jpeg":".jpg","image/png":".png","image/webp":".webp"}[f.type]
+        path=f"incoming/{pid}/{uuid.uuid4().hex}{ext}"
+        try:
+            sb.storage.from_("property-images").upload(path,f.getvalue(),{"content-type":f.type,"upsert":"false"})
+            sb.table("property_images").insert({"property_id":pid,"bucket_id":"property-images","object_path":path,"is_cover":i==0,"sort_order":i,"alt_text":"صورة عقار"}).execute()
+        except Exception as e: errors.append(f"{f.name}: {e}")
+    st.success("استلمنا إعلانك. سيبقى قيد المراجعة ولن يظهر قبل موافقة الإدارة.")
+    if errors: st.warning("تعذر رفع بعض الصور: "+" | ".join(errors))
 
-    # تصفية السعر (من - إلى)
-    if min_price > 0 and item["price"] < min_price:
-        continue
-    if max_price > 0 and item["price"] > max_price:
-        continue
 
-    # تصفية البحث النصي
-    q = search_query.strip().lower()
-    if q:
-        haystack = f"{item['title']} {item['desc']} {item['area']} {item['category']}".lower()
-        if q not in haystack:
-            continue
+def public_page(sb):
+    st.markdown('<div class="section">العقارات المنشورة في العقبة</div>',unsafe_allow_html=True)
+    try:
+        rows=sb.table("published_properties").select("*").order("published_at",desc=True).limit(200).execute().data or []
+    except Exception as e:
+        st.error(f"تعذر تحميل العقارات: {e}"); rows=[]
+    c1,c2,c3=st.columns(3)
+    with c1: q=st.text_input("بحث بالكلمات")
+    with c2: typ=st.selectbox("نوع العقار",["الكل"]+list(PT))
+    with c3: area=st.selectbox("المنطقة",["كل العقبة"]+AREAS)
+    c4,c5=st.columns(2)
+    with c4: trans=st.selectbox("العملية",["الكل"]+list(TT))
+    with c5: max_price=st.number_input("أعلى سعر (0 = دون حد)",min_value=0,value=0,step=500)
+    rows=[p for p in rows if (typ=="الكل" or p["property_type"]==PT[typ]) and (trans=="الكل" or p["transaction_type"]==TT[trans]) and (area=="كل العقبة" or p.get("neighborhood")==area) and (not max_price or float(p["price_jod"])<=max_price) and (not q.strip() or q.strip().lower() in (str(p.get("title",""))+str(p.get("description",""))+str(p.get("neighborhood",""))).lower())]
+    st.caption(f"عدد النتائج: {len(rows)}")
+    for p in rows:
+        with st.container(border=True):
+            imgs=sb.table("published_property_images").select("object_path").eq("property_id",p["id"]).order("sort_order").execute().data or []
+            if imgs:
+                url=signed_image(sb,"property-images",imgs[0]["object_path"])
+                if url: st.image(url,use_container_width=True)
+            st.subheader(p["title"])
+            st.write(f"{PT_AR.get(p['property_type'],'عقار')} {TT_AR.get(p['transaction_type'],'')} · {p.get('neighborhood') or 'العقبة'}")
+            st.markdown(f"### {money(p.get('price_jod'),p.get('transaction_type')=='rent')}")
+            meta=[]
+            if p.get("area_sqm"): meta.append(f"المساحة {p['area_sqm']} م²")
+            if p.get("bedrooms"): meta.append(f"غرف النوم {p['bedrooms']}")
+            if p.get("floor"): meta.append(f"الطابق {p['floor']}")
+            if meta: st.caption(" | ".join(meta))
+            st.write(p.get("description") or "لا توجد تفاصيل إضافية.")
+            with st.expander("استفسر عن العقار"):
+                with st.form(f"inq_{p['id']}"):
+                    name=st.text_input("اسمك")
+                    phone=st.text_input("رقم هاتفك *")
+                    msg=st.text_area("رسالتك")
+                    send=st.form_submit_button("إرسال")
+                if send:
+                    if not phone.strip(): st.warning("رقم الهاتف مطلوب")
+                    else:
+                        try:
+                            sb.table("property_inquiries").insert({"property_id":p["id"],"customer_name":name or None,"customer_phone":phone.strip(),"message":msg or None,"source":"website"}).execute()
+                            st.success("تم إرسال استفسارك.")
+                        except Exception as e: st.error(f"تعذر الإرسال: {e}")
 
-    filtered.append(item)
 
-if sort_by == "الأقل سعراً":
-    filtered.sort(key=lambda x: x["price"])
-elif sort_by == "الأعلى سعراً":
-    filtered.sort(key=lambda x: x["price"], reverse=True)
+def listing_form(sb):
+    st.markdown('<div class="section">أضف عقارك في العقبة</div>',unsafe_allow_html=True)
+    st.caption("كل إعلان يخضع لمراجعة الإدارة قبل النشر.")
+    with st.form("listing",clear_on_submit=True):
+        a,b=st.columns(2)
+        with a:
+            title=st.text_input("عنوان الإعلان *")
+            typ=st.selectbox("نوع العقار",list(PT))
+            trans=st.selectbox("بيع أم إيجار؟",list(TT))
+            area=st.selectbox("المنطقة / الحي",AREAS)
+            price=st.number_input("السعر بالدينار *",min_value=1,value=50000,step=500)
+            sqm=st.number_input("المساحة م²",min_value=0.0,value=0.0,step=5.0)
+        with b:
+            rooms=st.number_input("غرف النوم",0,30,0)
+            baths=st.number_input("الحمامات",0,20,0)
+            floor=st.text_input("الطابق")
+            address=st.text_input("العنوان التفصيلي (خاص بالإدارة)")
+            owner=st.text_input("اسم المالك *")
+            phone=st.text_input("هاتف المالك *")
+        email=st.text_input("بريد المالك")
+        desc=st.text_area("تفاصيل العقار")
+        files=st.file_uploader("صور العقار JPG / PNG / WEBP (حتى 8MB للصورة)",type=["jpg","jpeg","png","webp"],accept_multiple_files=True)
+        agree=st.checkbox("أؤكد أنني صاحب العقار أو مخوّل بعرضه وأن البيانات صحيحة.")
+        send=st.form_submit_button("إرسال الإعلان للمراجعة",use_container_width=True)
+    if send:
+        if not title.strip() or not owner.strip() or not phone.strip() or not agree:
+            st.error("أكمل العنوان واسم المالك والهاتف وأكد صحة البيانات."); return
+        data={"title":title.strip(),"property_type":PT[typ],"transaction_type":TT[trans],"region":"العقبة","neighborhood":area,"price_jod":int(price),"area_sqm":sqm or None,"bedrooms":rooms or None,"bathrooms":baths or None,"floor":floor or None,"address_private":address or None,"owner_contact_name":owner.strip(),"owner_contact_phone":phone.strip(),"owner_contact_email":email or None,"description":desc or None}
+        try: submit_listing(sb,data,files)
+        except Exception as e: st.error(f"تعذر حفظ الإعلان: {e}")
 
-# 10. عرض النتائج
-st.markdown(f"### 📋 النتائج ({len(filtered)})")
 
-if not filtered:
-    st.info("لا توجد عقارات مطابقة للفلاتر الحالية. جرّب تغيير المنطقة أو السعر أو الضغط على «عرض جميع الأقسام».")
-else:
-    for prop in filtered:
-        floor_text = "أرض" if prop["floor"] is None else ("أرضي" if prop["floor"] == 0 else f"طابق {prop['floor']}")
-        price_unit = "د.أ / شهر" if "للإيجار" in prop["category"] else "د.أ"
-        st.markdown(f"""
-        <div class="property-card">
-            <div class="property-header">
-                <h4 class="property-title">{prop['title']}</h4>
-                <span class="property-price">{prop['price']:,} {price_unit}</span>
-            </div>
-            <div class="property-meta">
-                🏷️ {prop['category']} &nbsp;|&nbsp; 📍 {prop['area']} &nbsp;|&nbsp; 🏢 {floor_text}
-            </div>
-            <p class="property-desc">{prop['desc']}</p>
-        </div>
-        """, unsafe_allow_html=True)
+def buyer_form(sb):
+    st.markdown('<div class="section">ابحث عن عقار في العقبة</div>',unsafe_allow_html=True)
+    with st.form("buyer",clear_on_submit=True):
+        a,b=st.columns(2)
+        with a:
+            name=st.text_input("الاسم *")
+            phone=st.text_input("الهاتف *")
+            typ=st.selectbox("نوع العقار المطلوب",list(PT))
+            trans=st.selectbox("شراء أم استئجار؟",list(TT))
+        with b:
+            area=st.selectbox("المنطقة المفضلة",["لا يوجد تفضيل"]+AREAS)
+            low=st.number_input("الميزانية من",min_value=0,value=0,step=500)
+            high=st.number_input("الميزانية إلى",min_value=0,value=0,step=500)
+        details=st.text_area("تفاصيل أخرى")
+        send=st.form_submit_button("إرسال طلب البحث")
+    if send:
+        if not name.strip() or not phone.strip(): st.error("الاسم والهاتف مطلوبان."); return
+        if low and high and high<low: st.error("الحد الأعلى أقل من الحد الأدنى."); return
+        try:
+            sb.table("buyer_requests").insert({"buyer_name":name.strip(),"buyer_phone":phone.strip(),"property_type":PT[typ],"transaction_type":TT[trans],"region":"العقبة","neighborhood":None if area=="لا يوجد تفضيل" else area,"budget_min_jod":low or None,"budget_max_jod":high or None,"details":details or None}).execute()
+            st.success("تم استلام طلبك وسنراجعه ونطابقه مع العقارات المناسبة.")
+        except Exception as e: st.error(f"تعذر إرسال الطلب: {e}")
+
+
+def admin_page(sb):
+    st.markdown('<div class="section">لوحة الإدارة</div>',unsafe_allow_html=True)
+    try:
+        props=sb.table("properties").select("*").order("submitted_at",desc=True).limit(300).execute().data or []
+        reqs=sb.table("buyer_requests").select("*").order("created_at",desc=True).limit(300).execute().data or []
+        inquiries=sb.table("property_inquiries").select("*").order("created_at",desc=True).limit(300).execute().data or []
+    except Exception as e: st.error(f"تعذر تحميل لوحة الإدارة: {e}"); return
+    pending=[p for p in props if p["status"]=="pending"]
+    x,y,z=st.columns(3); x.metric("قيد المراجعة",len(pending)); y.metric("منشور",sum(p["status"]=="approved" for p in props)); z.metric("طلبات الباحثين",len(reqs))
+    t1,t2,t3=st.tabs(["مراجعة الإعلانات","طلبات الباحثين والمطابقة","استفسارات العملاء"])
+    with t1:
+        if not pending: st.info("لا توجد إعلانات بانتظار المراجعة.")
+        for p in pending:
+            with st.expander(f"{p['title']} — #{p.get('listing_number','')}",expanded=True):
+                st.write(f"المالك: {p.get('owner_contact_name')} · {p.get('owner_contact_phone')}")
+                st.write(f"العنوان الخاص: {p.get('address_private') or '—'}")
+                st.write(f"{PT_AR.get(p['property_type'])} / {TT_AR.get(p['transaction_type'])} · {p.get('neighborhood')} · {money(p.get('price_jod'),p['transaction_type']=='rent')}")
+                st.write(p.get("description") or "")
+                imgs=sb.table("property_images").select("object_path").eq("property_id",p["id"]).execute().data or []
+                for im in imgs:
+                    url=signed_image(sb,"property-images",im["object_path"],300)
+                    if url: st.image(url,width=240)
+                note=st.text_input("ملاحظة الرفض",key=f"note_{p['id']}")
+                c1,c2=st.columns(2)
+                with c1:
+                    if st.button("موافقة ونشر",key=f"ok_{p['id']}",use_container_width=True):
+                        now=datetime.now(timezone.utc).isoformat()
+                        try:
+                            sb.table("properties").update({"status":"approved","approved_at":now,"published_at":now,"admin_notes":None}).eq("id",p["id"]).execute()
+                            st.success("تم النشر."); st.rerun()
+                        except Exception as e: st.error(f"تعذر النشر: {e}")
+                with c2:
+                    if st.button("رفض الإعلان",key=f"no_{p['id']}",use_container_width=True):
+                        try:
+                            sb.table("properties").update({"status":"rejected","admin_notes":note or "مرفوض بعد المراجعة"}).eq("id",p["id"]).execute()
+                            st.rerun()
+                        except Exception as e: st.error(f"تعذر الرفض: {e}")
+    with t2:
+        for r in reqs:
+            candidates=[p for p in props if p["status"]=="approved" and p["property_type"]==r["property_type"] and p["transaction_type"]==r["transaction_type"] and (not r.get("neighborhood") or p.get("neighborhood")==r["neighborhood"]) and (not r.get("budget_min_jod") or float(p["price_jod"])>=float(r["budget_min_jod"])) and (not r.get("budget_max_jod") or float(p["price_jod"])<=float(r["budget_max_jod"]))]
+            with st.expander(f"{r['buyer_name']} · {r['buyer_phone']} · {r['status']}"):
+                st.write(f"المطلوب: {PT_AR.get(r['property_type'])} / {TT_AR.get(r['transaction_type'])} · {r.get('neighborhood') or 'كل العقبة'}")
+                st.write(f"عدد العقارات المطابقة: {len(candidates)}")
+                for p in candidates[:5]: st.write(f"#{p.get('listing_number')} — {p['title']} — {money(p['price_jod'],p['transaction_type']=='rent')}")
+                if r["status"]!="matched" and st.button("تسجيل المطابقة",key=f"match_{r['id']}"):
+                    sb.table("buyer_requests").update({"status":"matched"}).eq("id",r["id"]).execute(); st.rerun()
+    with t3:
+        for i in inquiries:
+            with st.container(border=True):
+                st.write(f"{i.get('customer_name') or 'عميل'} · {i.get('customer_phone')} · {i.get('property_id')}")
+                st.write(i.get("message") or "بدون رسالة")
+
+
+sb=client_for_session()
+st.markdown('<div class="hero"><h1>عقارات العقبة</h1><p>منصة متخصصة لبيع وتأجير الأراضي والشقق والمحلات داخل العقبة.</p></div>',unsafe_allow_html=True)
+if Path("banner.jpg").exists(): st.image("banner.jpg",use_container_width=True)
+if not sb:
+    st.error("أضف SUPABASE_PUBLISHABLE_KEY في Streamlit Secrets لإكمال الاتصال."); st.stop()
+admin_login(sb)
+if st.session_state.get("user_id") and is_admin(sb):
+    st.sidebar.success("تم تفعيل صلاحيات الإدارة")
+    admin_page(sb)
+    st.divider()
+public_page(sb)
+st.divider()
+a,b=st.tabs(["📢 إضافة عقار","🔎 طلب بحث عن عقار"])
+with a: listing_form(sb)
+with b: buyer_form(sb)
+st.caption("كل إعلان يخضع لموافقة الإدارة قبل ظهوره للزوار.")
