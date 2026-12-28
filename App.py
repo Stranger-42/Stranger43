@@ -5,6 +5,7 @@ from pathlib import Path
 
 import streamlit as st
 from supabase import Client, create_client
+from deployment_config import validate_deployment
 from listing_share import listing_id, listing_url, public_share_text, whatsapp_share_url
 
 st.set_page_config(page_title="عقارات العقبة", page_icon="🏡", layout="wide")
@@ -38,10 +39,16 @@ def secret(key, default=None):
 
 
 def client_for_session() -> Client | None:
-    url = secret("SUPABASE_URL", "https://dbqjjxvftbvekjakzdkf.supabase.co")
-    key = secret("SUPABASE_PUBLISHABLE_KEY") or secret("SUPABASE_ANON_KEY")
-    if not url or not key: return None
-    client = create_client(url, key)
+    try:
+        deployment = validate_deployment(secret)
+    except ValueError:
+        return None
+    # A changed deployment must never inherit auth tokens from another project.
+    if st.session_state.get("deployment_identity") != (deployment.mode, deployment.ref):
+        for k in ("access_token", "refresh_token", "user_id", "user_email", "bootstrap_saved"):
+            st.session_state.pop(k, None)
+        st.session_state.deployment_identity = (deployment.mode, deployment.ref)
+    client = create_client(deployment.url, deployment.key)
     access, refresh = st.session_state.get("access_token"), st.session_state.get("refresh_token")
     if access and refresh:
         try:
@@ -309,7 +316,7 @@ sb=client_for_session()
 st.markdown('<div class="hero"><h1>عقارات العقبة</h1><p>منصة متخصصة لبيع وتأجير الأراضي والشقق والمحلات داخل العقبة.</p></div>',unsafe_allow_html=True)
 if Path("banner.jpg").exists(): st.image("banner.jpg",use_container_width=True)
 if not sb:
-    st.error("أضف SUPABASE_PUBLISHABLE_KEY في Streamlit Secrets لإكمال الاتصال."); st.stop()
+    st.error("إعدادات الاتصال غير مكتملة أو غير مطابقة للبيئة المعتمدة. راجع إعدادات Secrets ودليل الإعداد؛ لم يبدأ الاتصال بقاعدة البيانات."); st.stop()
 admin_login(sb)
 if st.session_state.get("user_id") and is_admin(sb):
     st.sidebar.success("تم تفعيل صلاحيات الإدارة")
