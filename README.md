@@ -52,9 +52,12 @@ streamlit run App.py
 - secure_single_private_property_image_bucket
 - allow_private_address_on_owner_submission
 - reduce_public_image_policy_overlap
+- align_admin_users_with_active_membership
 
 RLS مفعّل على الجداول. لا تمنح anon صلاحية قراءة جدول properties بالكامل؛ القراءة العامة تمر من خلال published_properties وبأعمدة العرض فقط.
 
 ## النشر
 
 هذا فرع تطوير واختبار. لا يتم دمجه في main أو نشره إلى التطبيق التجاري قبل استكمال الاختبارات وإضافة مفاتيح الاتصال إلى Secrets والتحقق من حساب المدير.
+
+حاوية الصور النشطة هي `property-images` وهي خاصة. تبقى الحاويتان القديمتان `pending-images` و`published-images` فارغتين وغير مستخدمتين؛ لم تُحذف لأن حذف بيانات Storage مباشرة عبر SQL محظور من Supabase.
