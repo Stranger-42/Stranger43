@@ -55,7 +55,7 @@ streamlit run App.py
 - align_admin_users_with_active_membership
 - optimize_admin_self_read_policy
 
-RLS مفعّل على الجداول. لا تمنح anon صلاحية قراءة جدول properties بالكامل؛ القراءة العامة تمر من خلال published_properties وبأعمدة العرض فقط.
+RLS مفعّل على الجداول. لا تمنح anon صلاحية قراءة جدول properties بالكامل؛ القراءة العامة تمر من خلال published_properties وبأعمدة العرض فقط. يوجد ملف مرجعي موحّد للحالة النهائية في `supabase/changes/aqaba_v1_final_state.sql`؛ وهو مرجع للمراجعة وليس بديلاً عن سجل migrations الفعلي في Supabase.
 
 ## النشر
 
