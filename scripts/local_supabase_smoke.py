@@ -12,6 +12,7 @@ import time
 import uuid
 
 from staging_smoke import API, exercise, require
+from local_review_flow import exercise_review
 
 
 def claim_role(key):
@@ -124,6 +125,7 @@ def run():
     status, rows = manager.rest("GET", "whatsapp_messages", {"select": "id", "wa_message_id": "eq." + new["message_id"]})
     require(status == 200 and rows == [], "Failed batch did not roll back")
     print("PASS: real PostgREST WhatsApp RPC authorization, concurrent replay, privacy and atomic rollback", flush=True)
+    exercise_review(anon, server, sessions, records[0]["id"])
     print("PASS: isolated Supabase Auth + REST + Storage integration", flush=True)
 
 
