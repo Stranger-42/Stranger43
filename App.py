@@ -110,7 +110,8 @@ def signed_image(sb, bucket, path, seconds=3600):
 
 def submit_listing(sb, data, files):
     pid=str(uuid.uuid4())
-    sb.table("properties").insert({"id":pid,**data}).execute()
+    # Public submissions must not request read access to pending or private rows.
+    sb.table("properties").insert({"id":pid,**data}, returning="minimal").execute()
     errors=[]
     for i,f in enumerate(files or []):
         if f.type not in IMG_TYPES or len(f.getvalue())>8*1024*1024:
@@ -119,7 +120,7 @@ def submit_listing(sb, data, files):
         path=f"incoming/{pid}/{uuid.uuid4().hex}{ext}"
         try:
             sb.storage.from_("property-images").upload(path,f.getvalue(),{"content-type":f.type,"upsert":"false"})
-            sb.table("property_images").insert({"property_id":pid,"bucket_id":"property-images","object_path":path,"is_cover":i==0,"sort_order":i,"alt_text":"صورة عقار"}).execute()
+            sb.table("property_images").insert({"property_id":pid,"bucket_id":"property-images","object_path":path,"is_cover":i==0,"sort_order":i,"alt_text":"صورة عقار"}, returning="minimal").execute()
         except Exception as e: errors.append(f"{f.name}: {e}")
     st.success("استلمنا إعلانك. سيبقى قيد المراجعة ولن يظهر قبل موافقة الإدارة.")
     if errors: st.warning("تعذر رفع بعض الصور: "+" | ".join(errors))
@@ -165,7 +166,7 @@ def public_page(sb):
                     if not phone.strip(): st.warning("رقم الهاتف مطلوب")
                     else:
                         try:
-                            sb.table("property_inquiries").insert({"property_id":p["id"],"customer_name":name or None,"customer_phone":phone.strip(),"message":msg or None,"source":"website"}).execute()
+                            sb.table("property_inquiries").insert({"property_id":p["id"],"customer_name":name or None,"customer_phone":phone.strip(),"message":msg or None,"source":"website"}, returning="minimal").execute()
                             st.success("تم إرسال استفسارك.")
                         except Exception as e: st.error(f"تعذر الإرسال: {e}")
 
@@ -221,7 +222,7 @@ def buyer_form(sb):
         if not name.strip() or not phone.strip(): st.error("الاسم والهاتف مطلوبان."); return
         if low and high and high<low: st.error("الحد الأعلى أقل من الحد الأدنى."); return
         try:
-            sb.table("buyer_requests").insert({"buyer_name":name.strip(),"buyer_phone":phone.strip(),"property_type":PT[typ],"transaction_type":TT[trans],"region":"العقبة","neighborhood":None if area=="لا يوجد تفضيل" else area,"budget_min_jod":low or None,"budget_max_jod":high or None,"details":details or None}).execute()
+            sb.table("buyer_requests").insert({"buyer_name":name.strip(),"buyer_phone":phone.strip(),"property_type":PT[typ],"transaction_type":TT[trans],"region":"العقبة","neighborhood":None if area=="لا يوجد تفضيل" else area,"budget_min_jod":low or None,"budget_max_jod":high or None,"details":details or None}, returning="minimal").execute()
             st.success("تم استلام طلبك وسنراجعه ونطابقه مع العقارات المناسبة.")
         except Exception as e: st.error(f"تعذر إرسال الطلب: {e}")
 
