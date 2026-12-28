@@ -60,17 +60,20 @@ def money(value, rent=False):
 
 def is_admin(sb):
     email, uid = st.session_state.get("user_email", "").lower(), st.session_state.get("user_id")
-    if email == ADMIN_EMAIL:
-        if uid and not st.session_state.get("bootstrap_saved"):
-            try:
-                sb.table("admin_users").upsert({"user_id":uid,"display_name":"مدير المنصة","active":True},on_conflict="user_id").execute()
-                st.session_state.bootstrap_saved = True
-            except Exception: pass
-        return True
     if not uid: return False
     try:
-        return bool(sb.table("admin_users").select("user_id").eq("user_id",uid).eq("active",True).limit(1).execute().data)
-    except Exception: return False
+        rows = sb.table("admin_users").select("active").eq("user_id",uid).limit(1).execute().data or []
+    except Exception:
+        return False
+    if rows:
+        return bool(rows[0].get("active"))
+    if email == ADMIN_EMAIL:
+        try:
+            sb.table("admin_users").upsert({"user_id":uid,"display_name":"مدير المنصة","active":True},on_conflict="user_id").execute()
+            return True
+        except Exception:
+            return False
+    return False
 
 
 def admin_login(sb):
