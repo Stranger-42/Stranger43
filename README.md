@@ -53,6 +53,7 @@ streamlit run App.py
 - allow_private_address_on_owner_submission
 - reduce_public_image_policy_overlap
 - align_admin_users_with_active_membership
+- optimize_admin_self_read_policy
 
 RLS مفعّل على الجداول. لا تمنح anon صلاحية قراءة جدول properties بالكامل؛ القراءة العامة تمر من خلال published_properties وبأعمدة العرض فقط.
 
