@@ -259,6 +259,77 @@ def buyer_form(sb):
         except Exception as e: st.error(f"تعذر إرسال الطلب: {e}")
 
 
+def whatsapp_review_panel(sb):
+    st.caption("الرسائل خاصة بالإدارة. إدخال التفاصيل العامة يتم يدوياً بعد التحقق من المالك؛ لا تُنشر الرسالة الأصلية.")
+    try:
+        messages=sb.table("whatsapp_messages").select("id,sender_phone,message_text,source_kind,processing_status,property_id,received_at").not_.is_("source_account_id","null").order("received_at",desc=True).limit(100).execute().data or []
+    except Exception:
+        st.info("صندوق الواتساب التجريبي غير متاح في هذه البيئة.")
+        return
+    if not messages: st.info("لا توجد رسائل واردة.")
+    for msg in messages:
+        mid=msg["id"]
+        with st.expander(f"رسالة {msg.get('source_kind') or '—'} · {msg.get('processing_status') or '—'} · {msg.get('received_at') or ''}"):
+            st.text(msg.get("message_text") or "لا يوجد نص متاح")
+            st.caption(f"معرّف المرسل الخاص: {msg.get('sender_phone') or '—'}")
+            if msg.get("property_id") or msg.get("processing_status")=="processed":
+                st.info("عولجت هذه الرسالة مسبقاً؛ لا يتم إنشاء مسودة مكررة.")
+                continue
+            if msg.get("processing_status") not in ("received","processing","failed"):
+                continue
+            if msg.get("source_kind") in ("image","audio"):
+                st.caption("الوسائط لم تُنزّل أو تُفرّغ آلياً بعد. لا تُرفق بها صور تلقائياً.")
+            with st.form(f"wa_draft_{mid}"):
+                title=st.text_input("عنوان عام *",max_chars=120)
+                typ=st.selectbox("نوع العقار",list(PT))
+                operation=st.selectbox("بيع أم إيجار",list(TT))
+                area=st.selectbox("الحي",AREAS)
+                price=st.number_input("السعر بالدينار *",min_value=1,value=50000,step=500)
+                sqm=st.number_input("المساحة م²",min_value=0.0,value=0.0,step=5.0)
+                desc=st.text_area("وصف عام محرر (بدون رقم هاتف أو عنوان خاص)",max_chars=4000)
+                owner=st.text_input("اسم المالك الخاص *",max_chars=120)
+                phone=st.text_input("هاتف المالك الخاص *",max_chars=25)
+                address=st.text_input("العنوان التفصيلي الخاص",max_chars=500)
+                consent=st.checkbox("تحققت من إذن المالك ومن أن الحقول العامة لا تحتوي على معلومات خاصة.")
+                create=st.form_submit_button("إنشاء مسودة للمراجعة",use_container_width=True)
+            if create:
+                if not consent or not title.strip() or not owner.strip() or not phone.strip():
+                    st.warning("أكمل البيانات وأكد إذن المالك.")
+                    continue
+                try:
+                    sb.rpc("create_whatsapp_draft",{"p_message_id":mid,"p_title":title.strip(),
+                        "p_property_type":PT[typ],"p_transaction_type":TT[operation],"p_neighborhood":area,
+                        "p_price_jod":price,"p_owner_name":owner.strip(),"p_owner_phone":phone.strip(),
+                        "p_permission_confirmed":consent,"p_description":desc or None,
+                        "p_area_sqm":sqm or None,"p_address_private":address or None}).execute()
+                    st.success("حُفظت المسودة قيد المراجعة، ولم تُنشر.")
+                    st.rerun()
+                except Exception:
+                    st.error("تعذر حفظ المسودة. تحقق من البيانات وحالة الرسالة.")
+
+
+def publication_panel(sb, properties):
+    st.caption("التسجيل هنا لا يعني إرسالاً إلى المنصات الخارجية. النشر الخارجي الآلي غير مفعّل.")
+    try:
+        jobs=sb.table("publication_jobs").select("property_id,channel,state,approval_generation,updated_at").order("updated_at",desc=True).limit(400).execute().data or []
+    except Exception:
+        st.info("طابور النشر التجريبي غير متاح في هذه البيئة.")
+        return
+    channel_ar={"website":"الموقع","facebook":"فيسبوك","whatsapp_groups":"مجموعات واتساب","whatsapp_customers":"إشعارات العملاء"}
+    state_ar={"published":"منشور على الموقع","manual_share":"مشاركة يدوية","blocked":"بانتظار الربط وموافقة العميل","cancelled":"ملغى"}
+    by_id={p["id"]:p for p in properties}
+    if not jobs: st.info("لا توجد إعلانات معتمدة في الطابور.")
+    for job in jobs:
+        p=by_id.get(job["property_id"],{})
+        st.write(f"{p.get('title') or job['property_id']} · {channel_ar.get(job['channel'],job['channel'])} · {state_ar.get(job['state'],job['state'])}")
+        if job["state"]=="manual_share" and p.get("status")=="approved":
+            share=public_share_text(p,secret("PUBLIC_APP_URL"))
+            if share and job["channel"]=="whatsapp_groups":
+                st.link_button("فتح المشاركة يدوياً",whatsapp_share_url(share),use_container_width=True)
+            elif share and job["channel"]=="facebook":
+                st.code(share,language=None)
+
+
 def admin_page(sb):
     st.markdown('<div class="section">لوحة الإدارة</div>',unsafe_allow_html=True)
     try:
@@ -268,7 +339,7 @@ def admin_page(sb):
     except Exception as e: st.error(f"تعذر تحميل لوحة الإدارة: {e}"); return
     pending=[p for p in props if p["status"]=="pending"]
     x,y,z=st.columns(3); x.metric("قيد المراجعة",len(pending)); y.metric("منشور",sum(p["status"]=="approved" for p in props)); z.metric("طلبات الباحثين",len(reqs))
-    t1,t2,t3=st.tabs(["مراجعة الإعلانات","طلبات الباحثين والمطابقة","استفسارات العملاء"])
+    t1,t2,t3,t4,t5=st.tabs(["مراجعة الإعلانات","طلبات الباحثين والمطابقة","استفسارات العملاء","وارد واتساب","طابور النشر"])
     with t1:
         if not pending: st.info("لا توجد إعلانات بانتظار المراجعة.")
         for p in pending:
@@ -287,8 +358,9 @@ def admin_page(sb):
                     if st.button("موافقة ونشر",key=f"ok_{p['id']}",use_container_width=True):
                         now=datetime.now(timezone.utc).isoformat()
                         try:
-                            sb.table("properties").update({"status":"approved","approved_at":now,"published_at":now,"admin_notes":None}).eq("id",p["id"]).execute()
-                            st.success("تم النشر."); st.rerun()
+                            result=sb.table("properties").update({"status":"approved","approved_at":now,"published_at":now,"admin_notes":None}).eq("id",p["id"]).eq("status","pending").execute()
+                            if not result.data: st.warning("لم تتغير حالة الإعلان؛ حدّث الصفحة."); continue
+                            st.success("تم اعتماد الإعلان للموقع."); st.rerun()
                         except Exception as e: st.error(f"تعذر النشر: {e}")
                 with c2:
                     if st.button("رفض الإعلان",key=f"no_{p['id']}",use_container_width=True):
@@ -310,6 +382,9 @@ def admin_page(sb):
             with st.container(border=True):
                 st.write(f"{i.get('customer_name') or 'عميل'} · {i.get('customer_phone')} · {i.get('property_id')}")
                 st.write(i.get("message") or "بدون رسالة")
+
+    with t4: whatsapp_review_panel(sb)
+    with t5: publication_panel(sb,props)
 
 
 sb=client_for_session()
