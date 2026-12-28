@@ -5,6 +5,7 @@ from pathlib import Path
 
 import streamlit as st
 from supabase import Client, create_client
+from listing_share import listing_id, listing_url, public_share_text, whatsapp_share_url
 
 st.set_page_config(page_title="عقارات العقبة", page_icon="🏡", layout="wide")
 st.markdown("""
@@ -128,10 +129,24 @@ def submit_listing(sb, data, files):
 
 def public_page(sb):
     st.markdown('<div class="section">العقارات المنشورة في العقبة</div>',unsafe_allow_html=True)
+    raw_listing = st.query_params.get("listing")
+    selected_listing = listing_id(raw_listing) if raw_listing else None
+    if raw_listing and not selected_listing:
+        st.warning("رابط العقار غير صالح.")
+    if raw_listing:
+        if st.button("عرض جميع العقارات", key="clear_listing_link"):
+            st.query_params.pop("listing", None)
+            st.rerun()
     try:
-        rows=sb.table("published_properties").select("*").order("published_at",desc=True).limit(200).execute().data or []
+        query = sb.table("published_properties").select("*").order("published_at",desc=True)
+        if raw_listing:
+            rows = query.eq("id", selected_listing).limit(1).execute().data or [] if selected_listing else []
+        else:
+            rows = query.limit(200).execute().data or []
     except Exception as e:
         st.error(f"تعذر تحميل العقارات: {e}"); rows=[]
+    if raw_listing and not rows:
+        st.info("هذا العقار غير متاح للعامة حالياً.")
     c1,c2,c3=st.columns(3)
     with c1: q=st.text_input("بحث بالكلمات")
     with c2: typ=st.selectbox("نوع العقار",["الكل"]+list(PT))
@@ -156,6 +171,16 @@ def public_page(sb):
             if p.get("floor"): meta.append(f"الطابق {p['floor']}")
             if meta: st.caption(" | ".join(meta))
             st.write(p.get("description") or "لا توجد تفاصيل إضافية.")
+            share_text = public_share_text(p, secret("PUBLIC_APP_URL"))
+            if share_text:
+                with st.expander("مشاركة الإعلان المعتمد"):
+                    st.code(share_text, language=None)
+                    st.link_button("مشاركة عبر واتساب", whatsapp_share_url(share_text), use_container_width=True)
+                    st.caption("يمكن نسخ الملخص والرابط لنشرهما يدوياً في فيسبوك أو أي مجموعة مصرح بها.")
+                contact_number = secret("CONTACT_WHATSAPP_NUMBER")
+                contact_link = whatsapp_share_url("مرحباً، أريد الاستفسار عن هذا العقار:\n" + listing_url(secret("PUBLIC_APP_URL"), p["id"]), contact_number) if contact_number else None
+                if contact_link:
+                    st.link_button("استفسار عبر واتساب", contact_link, use_container_width=True)
             with st.expander("استفسر عن العقار"):
                 with st.form(f"inq_{p['id']}"):
                     name=st.text_input("اسمك")
