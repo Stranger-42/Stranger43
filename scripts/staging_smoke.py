@@ -5,16 +5,18 @@ Never pointed at the current production project, and never uses service keys.
 """
 import base64
 from datetime import datetime, timezone
+from pathlib import Path
 import json
 import os
-import re
 import sys
 import uuid
 from urllib.error import HTTPError
 from urllib.parse import urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-PRODUCTION_REF = "dbqjjxvftbvekjakzdkf"
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from deployment_config import PRODUCTION_REF, approved_project, validate_public_key
+
 PRODUCTION_EMAIL = "amerbasuoni13@gmail.com"
 BUCKET = "property-images"
 PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAFElEQVR4nGPkkjdmwAaYsIoOWgkATgcAbFJ2YKEAAAAASUVORK5CYII=")
@@ -26,14 +28,14 @@ def staging_config(env):
     key = env.get("AQABA_STAGING_PUBLISHABLE_KEY", "").strip()
     email = env.get("AQABA_STAGING_MANAGER_EMAIL", "").strip()
     password = env.get("AQABA_STAGING_MANAGER_PASSWORD", "")
-    if not re.fullmatch(r"[a-z0-9]{20}", ref) or ref == PRODUCTION_REF:
-        raise ValueError("A separate, non-production project reference is required.")
+    approved_project("staging", ref)
     if urlsplit(url).geturl() != f"https://{ref}.supabase.co":
         raise ValueError("Staging URL must match the explicitly selected project.")
     if env.get("AQABA_E2E_CONFIRM") != f"write-test:{ref}":
         raise ValueError("Explicit staging write-test confirmation is required.")
     if not key.startswith("sb_publishable_"):
         raise ValueError("Use a staging publishable key, never a service or secret key.")
+    validate_public_key(key, ref)
     if not email or email.lower() == PRODUCTION_EMAIL or not password:
         raise ValueError("Use a disposable staging manager, not the production account.")
     return url, key, email, password
@@ -49,7 +51,7 @@ class API:
         self.url, self.key, self.token = url, key, token
         self.opener = build_opener(NoRedirect())
 
-    def call(self, method, path, body=None, *, binary=False, prefer=None):
+    def call(self, method, path, body=None, *, binary=False, prefer=None, raw_response=False):
         headers = {"apikey": self.key}
         if self.token:
             headers["Authorization"] = f"Bearer {self.token}"
@@ -61,7 +63,7 @@ class API:
         try:
             with self.opener.open(Request(self.url + path, data=data, headers=headers, method=method), timeout=30) as resp:
                 raw = resp.read()
-                return resp.status, json.loads(raw) if raw else None
+                return resp.status, raw if raw_response else (json.loads(raw) if raw else None)
         except HTTPError as err:
             # Avoid printing raw bodies, which could contain sensitive data.
             return err.code, None
@@ -128,12 +130,22 @@ def run(env):
         require(status in (200, 204), "Manager approval request failed.")
         public = rows(anon, "published_properties", "*")
         require(len(public) == 1 and public[0]["status"] == "approved", "Approved listing did not become public.")
-        private = {"owner_contact_name", "owner_contact_phone", "owner_contact_email", "address_private", "admin_notes", "broker_id"}
-        require(not private.intersection(public[0]), "Private fields appeared in public view.")
+        allowed = {"id", "listing_number", "title", "description", "property_type", "transaction_type", "region",
+                   "neighborhood", "price_jod", "area_sqm", "bedrooms", "bathrooms", "floor", "building_floors",
+                   "land_zoning", "status", "submitted_at", "approved_at", "published_at", "created_at", "updated_at"}
+        require(set(public[0]) <= allowed, "Unexpected fields appeared in public view.")
         status, _ = anon.rest("GET", "properties", {"select": "owner_contact_phone", "id": "eq." + pid})
         require(status in (401, 403), "Anonymous user could read private property column directly.")
         status, signed = anon.call("POST", sign_endpoint, {"expiresIn": 60})
         require(status == 200 and signed and (signed.get("signedURL") or signed.get("signedUrl")), "Approved image is not accessible.")
+        signed_url = signed.get("signedURL") or signed.get("signedUrl")
+        parts = urlsplit(signed_url)
+        expected = f"/object/sign/{BUCKET}/{path}"
+        require(not parts.scheme and not parts.netloc and not parts.fragment and parts.query
+                and parts.path in (expected, "/storage/v1" + expected), "Unexpected signed image URL.")
+        download_path = ("/storage/v1" if parts.path == expected else "") + parts.path + "?" + parts.query
+        status, image_bytes = anon.call("GET", download_path, raw_response=True)
+        require(status == 200 and image_bytes == PNG, "Signed image could not be downloaded intact.")
         print("PASS: pending -> manager approval -> public listing, private fields and image protection.")
     finally:
         # Only the exact synthetic object and the two generated IDs are removed.
