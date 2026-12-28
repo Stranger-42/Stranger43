@@ -82,7 +82,12 @@ def require(ok, label):
 
 def run(env):
     url, key, email, password = staging_config(env)
-    anon = API(url, key)
+    exercise(url, key, email, password)
+
+
+def exercise(url, key, email, password, *, anon_token=None, check_roles=None):
+    """Shared API assertions; callers must validate their isolated environment first."""
+    anon = API(url, key, anon_token)
     status, session = anon.call("POST", "/auth/v1/token?grant_type=password", {"email": email, "password": password})
     require(status == 200 and session and session.get("access_token"), "Staging manager could not sign in.")
     manager = API(url, key, session["access_token"])
@@ -115,6 +120,8 @@ def run(env):
         require(status in (200, 204, 400, 401, 403), "Unexpected anonymous update response.")
         require(rows(manager, "properties")[0]["status"] == "pending", "Anonymous user changed approval status.")
 
+        if check_roles:
+            check_roles(anon, manager, pid, fields)
         status, _ = anon.call("POST", img_endpoint, PNG, binary=True)
         require(status in (200, 201), "Pending image upload failed.")
         status, _ = anon.rest("POST", "property_images", body={"property_id": pid, "bucket_id": BUCKET,
