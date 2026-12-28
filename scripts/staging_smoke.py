@@ -1,0 +1,164 @@
+"""Optional live smoke test for an isolated Supabase staging project.
+
+Requires explicit opt-in and a disposable, active staging manager.
+Never pointed at the current production project, and never uses service keys.
+"""
+import base64
+from datetime import datetime, timezone
+import json
+import os
+import re
+import sys
+import uuid
+from urllib.error import HTTPError
+from urllib.parse import urlencode, urlsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+PRODUCTION_REF = "dbqjjxvftbvekjakzdkf"
+PRODUCTION_EMAIL = "amerbasuoni13@gmail.com"
+BUCKET = "property-images"
+PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAFElEQVR4nGPkkjdmwAaYsIoOWgkATgcAbFJ2YKEAAAAASUVORK5CYII=")
+
+
+def staging_config(env):
+    ref = env.get("AQABA_STAGING_REF", "").strip()
+    url = env.get("AQABA_STAGING_URL", "").strip().rstrip("/")
+    key = env.get("AQABA_STAGING_PUBLISHABLE_KEY", "").strip()
+    email = env.get("AQABA_STAGING_MANAGER_EMAIL", "").strip()
+    password = env.get("AQABA_STAGING_MANAGER_PASSWORD", "")
+    if not re.fullmatch(r"[a-z0-9]{20}", ref) or ref == PRODUCTION_REF:
+        raise ValueError("A separate, non-production project reference is required.")
+    if urlsplit(url).geturl() != f"https://{ref}.supabase.co":
+        raise ValueError("Staging URL must match the explicitly selected project.")
+    if env.get("AQABA_E2E_CONFIRM") != f"write-test:{ref}":
+        raise ValueError("Explicit staging write-test confirmation is required.")
+    if not key.startswith("sb_publishable_"):
+        raise ValueError("Use a staging publishable key, never a service or secret key.")
+    if not email or email.lower() == PRODUCTION_EMAIL or not password:
+        raise ValueError("Use a disposable staging manager, not the production account.")
+    return url, key, email, password
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+class API:
+    def __init__(self, url, key, token=None):
+        self.url, self.key, self.token = url, key, token
+        self.opener = build_opener(NoRedirect())
+
+    def call(self, method, path, body=None, *, binary=False, prefer=None):
+        headers = {"apikey": self.key}
+        if self.token:
+            headers["Authorization"] = f"Bearer {self.token}"
+        if body is not None:
+            headers["Content-Type"] = "image/png" if binary else "application/json"
+        if prefer:
+            headers["Prefer"] = prefer
+        data = body if binary else json.dumps(body).encode() if body is not None else None
+        try:
+            with self.opener.open(Request(self.url + path, data=data, headers=headers, method=method), timeout=30) as resp:
+                raw = resp.read()
+                return resp.status, json.loads(raw) if raw else None
+        except HTTPError as err:
+            # Avoid printing raw bodies, which could contain sensitive data.
+            return err.code, None
+
+    def rest(self, method, table, params=None, body=None, *, prefer=None):
+        path = "/rest/v1/" + table
+        if params:
+            path += "?" + urlencode(params)
+        return self.call(method, path, body, prefer=prefer)
+
+
+def require(ok, label):
+    if not ok:
+        raise AssertionError(label)
+
+
+def run(env):
+    url, key, email, password = staging_config(env)
+    anon = API(url, key)
+    status, session = anon.call("POST", "/auth/v1/token?grant_type=password", {"email": email, "password": password})
+    require(status == 200 and session and session.get("access_token"), "Staging manager could not sign in.")
+    manager = API(url, key, session["access_token"])
+    uid = session["user"]["id"]
+    status, membership = manager.rest("GET", "admin_users", {"select": "active", "user_id": "eq." + uid})
+    require(status == 200 and membership and membership[0]["active"], "Staging account must have an active admin membership.")
+
+    pid, forbidden_pid = str(uuid.uuid4()), str(uuid.uuid4())
+    path = f"incoming/{pid}/{uuid.uuid4().hex}.png"
+    img_endpoint = f"/storage/v1/object/{BUCKET}/{path}"
+    sign_endpoint = f"/storage/v1/object/sign/{BUCKET}/{path}"
+    fields = {"id": pid, "title": "E2E TEST - NOT A REAL LISTING", "property_type": "land",
+              "transaction_type": "sale", "region": "العقبة", "price_jod": 10000,
+              "owner_contact_name": "Synthetic Test Owner", "owner_contact_phone": "0000000000",
+              "owner_contact_email": "synthetic@example.invalid", "address_private": "Synthetic private address"}
+    def rows(api, table, select="id,status"):
+        status, result = api.rest("GET", table, {"select": select, "id": "eq." + pid})
+        require(status == 200, f"Could not read {table}.")
+        return result
+
+    try:
+        status, _ = anon.rest("POST", "properties", body=fields, prefer="return=minimal")
+        require(status in (200, 201, 204), "Anonymous pending submission failed.")
+        require(rows(manager, "properties")[0]["status"] == "pending", "Manager cannot see pending listing.")
+        require(rows(anon, "published_properties") == [], "Pending listing is publicly visible.")
+
+        status, _ = anon.rest("POST", "properties", body={**fields, "id": forbidden_pid, "status": "approved"}, prefer="return=minimal")
+        require(status in (400, 401, 403), "Anonymous user could insert an approved listing.")
+        status, _ = anon.rest("PATCH", "properties", {"id": "eq." + pid}, {"status": "approved"}, prefer="return=minimal")
+        require(status in (200, 204, 400, 401, 403), "Unexpected anonymous update response.")
+        require(rows(manager, "properties")[0]["status"] == "pending", "Anonymous user changed approval status.")
+
+        status, _ = anon.call("POST", img_endpoint, PNG, binary=True)
+        require(status in (200, 201), "Pending image upload failed.")
+        status, _ = anon.rest("POST", "property_images", body={"property_id": pid, "bucket_id": BUCKET,
+            "object_path": path, "is_cover": True, "sort_order": 0, "alt_text": "Synthetic test"}, prefer="return=minimal")
+        require(status in (200, 201, 204), "Pending image metadata insert failed.")
+        status, _ = anon.call("POST", sign_endpoint, {"expiresIn": 60})
+        require(status in (400, 401, 403, 404), "Pending image is accessible publicly.")
+
+        status, _ = manager.rest("PATCH", "properties", {"id": "eq." + pid, "status": "eq.pending"},
+            {"status": "approved", "approved_at": datetime.now(timezone.utc).isoformat(),
+             "published_at": datetime.now(timezone.utc).isoformat()},
+             prefer="return=minimal")
+        require(status in (200, 204), "Manager approval request failed.")
+        public = rows(anon, "published_properties", "*")
+        require(len(public) == 1 and public[0]["status"] == "approved", "Approved listing did not become public.")
+        private = {"owner_contact_name", "owner_contact_phone", "owner_contact_email", "address_private", "admin_notes", "broker_id"}
+        require(not private.intersection(public[0]), "Private fields appeared in public view.")
+        status, _ = anon.rest("GET", "properties", {"select": "owner_contact_phone", "id": "eq." + pid})
+        require(status in (401, 403), "Anonymous user could read private property column directly.")
+        status, signed = anon.call("POST", sign_endpoint, {"expiresIn": 60})
+        require(status == 200 and signed and (signed.get("signedURL") or signed.get("signedUrl")), "Approved image is not accessible.")
+        print("PASS: pending -> manager approval -> public listing, private fields and image protection.")
+    finally:
+        # Only the exact synthetic object and the two generated IDs are removed.
+        cleanup_failed = False
+        try:
+            status, _ = manager.call("DELETE", f"/storage/v1/object/{BUCKET}", {"prefixes": [path]})
+            cleanup_failed = status not in (200, 204, 404)
+        except Exception:
+            cleanup_failed = True
+        try:
+            for test_id in (pid, forbidden_pid):
+                status, _ = manager.rest("DELETE", "property_images", {"property_id": "eq." + test_id}, prefer="return=minimal")
+                cleanup_failed |= status not in (200, 204)
+                status, _ = manager.rest("DELETE", "properties", {"id": "eq." + test_id}, prefer="return=minimal")
+                cleanup_failed |= status not in (200, 204)
+                status, remaining = manager.rest("GET", "properties", {"id": "eq." + test_id, "select": "id"})
+                cleanup_failed |= status != 200 or remaining != []
+            status, _ = manager.call("POST", sign_endpoint, {"expiresIn": 60})
+            cleanup_failed |= status not in (400, 404)
+        except Exception:
+            cleanup_failed = True
+        if cleanup_failed:
+            print(f"STAGING CLEANUP REQUIRED: listing IDs {pid}, {forbidden_pid}; object {path}", file=sys.stderr)
+            raise RuntimeError("Staging test cleanup could not be confirmed.")
+
+
+if __name__ == "__main__":
+    run(os.environ)
