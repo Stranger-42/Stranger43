@@ -48,6 +48,10 @@ begin
     raise exception 'Ill-typed field accepted';
   exception when invalid_parameter_value then null; end;
   begin
+    perform public.store_whatsapp_intake(jsonb_build_array(a || jsonb_build_object('sender_id',repeat('x',513))));
+    raise exception 'Overlong identifier was accepted';
+  exception when invalid_parameter_value then null; end;
+  begin
     perform public.store_whatsapp_intake(jsonb_build_array(a || '{"media_id":"555"}'::jsonb));
     raise exception 'Invalid media accepted';
   exception when invalid_parameter_value then null; end;
