@@ -1,5 +1,7 @@
 import importlib.util
 import unittest
+from unittest.mock import patch
+import deployment_config
 from pathlib import Path
 
 spec = importlib.util.spec_from_file_location("staging_smoke", Path(__file__).resolve().parents[1] / "scripts" / "staging_smoke.py")
@@ -10,6 +12,9 @@ spec.loader.exec_module(smoke)
 class StagingGuardTests(unittest.TestCase):
     def setUp(self):
         self.ref = "abcdefghijklmnopqrst"
+        allowlist = patch.object(deployment_config, "APPROVED_STAGING_REFS", frozenset({self.ref}))
+        allowlist.start()
+        self.addCleanup(allowlist.stop)
         self.env = {"AQABA_STAGING_REF": self.ref, "AQABA_STAGING_URL": f"https://{self.ref}.supabase.co",
                     "AQABA_STAGING_PUBLISHABLE_KEY": "sb_publishable_test_only",
                     "AQABA_STAGING_MANAGER_EMAIL": "test@example.invalid",
