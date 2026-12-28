@@ -44,3 +44,10 @@ class StagingGuardTests(unittest.TestCase):
     def test_production_manager_rejected(self):
         with self.assertRaises(ValueError):
             smoke.staging_config({**self.env, "AQABA_STAGING_MANAGER_EMAIL": smoke.PRODUCTION_EMAIL})
+
+    def test_unknown_staging_project_rejected_even_with_confirmation(self):
+        unknown = "qrstabcdefghijklmnop"
+        with self.assertRaises(ValueError):
+            smoke.staging_config({**self.env, "AQABA_STAGING_REF": unknown,
+                                  "AQABA_STAGING_URL": f"https://{unknown}.supabase.co",
+                                  "AQABA_E2E_CONFIRM": f"write-test:{unknown}"})
