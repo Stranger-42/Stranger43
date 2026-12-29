@@ -415,4 +415,74 @@ select id, listing_number, title, description, property_type, transaction_type,
   published_at, created_at, updated_at, private.visible_valuation(id) as disclosed_value_jod
 from public.properties where status='approved';
 
+-- One current selection per request. No customer data in listings or queues.
+alter table public.buyer_requests
+  add column matched_listing uuid,
+  add column matched_generation integer,
+  add constraint buyer_selection_pair check (
+    (status='matched' and matched_listing is not null and matched_generation is not null)
+    or (status<>'matched' and matched_listing is null and matched_generation is null));
+create index buyer_match_listing on public.buyer_requests(matched_listing) where matched_listing is not null;
+
+create function public.buyer_candidates(p_request uuid)
+returns table(listing uuid, generation integer, number_label text, title text, price numeric, sqm numeric)
+language plpgsql stable security invoker set search_path='' as $$
+begin
+  if auth.uid() is null or private.is_admin() is not true or not exists(
+    select from public.admin_users where user_id=auth.uid() and active
+  ) then raise exception 'Manager required' using errcode='42501'; end if;
+  return query
+    select p.id,j.approval_generation,p.listing_number::text,p.title,p.price_jod,p.area_sqm
+    from public.buyer_requests r
+    join public.properties p on p.region=r.region and p.property_type=r.property_type
+      and p.transaction_type=r.transaction_type
+    join public.publication_jobs j on j.property_id=p.id and j.channel='website' and j.state='published'
+    where r.id=p_request and r.status='pending' and p.status='approved' and p.published_at is not null
+      and (r.neighborhood is null or p.neighborhood=r.neighborhood)
+      and (r.budget_min_jod is null or p.price_jod>=r.budget_min_jod)
+      and (r.budget_max_jod is null or p.price_jod<=r.budget_max_jod)
+      and (r.area_min_sqm is null or p.area_sqm>=r.area_min_sqm)
+      and (r.area_max_sqm is null or p.area_sqm<=r.area_max_sqm)
+    order by p.published_at desc,p.id;
+end $$;
+revoke all on function public.buyer_candidates(uuid) from public,anon,service_role;
+grant execute on function public.buyer_candidates(uuid) to authenticated;
+
+create function private.check_buyer_selection() returns trigger language plpgsql
+security definer set search_path='' as $$
+begin
+  if new.status='matched' then
+    if tg_op='INSERT' or old.status<>'pending' or
+       (to_jsonb(new)-array['matched_listing','matched_generation','status']) is distinct from
+       (to_jsonb(old)-array['matched_listing','matched_generation','status']) then
+      raise exception 'Select separately on a pending request' using errcode='PT409';
+    end if;
+    -- Do not wait behind a withdrawal holding the property lock.
+    perform 1 from public.properties where id=new.matched_listing and status='approved' for share nowait;
+    if not found or not exists(select from public.buyer_candidates(old.id)
+        where listing=new.matched_listing and generation=new.matched_generation) then
+      raise exception 'Stale or incompatible match' using errcode='PT409';
+    end if;
+  else
+    new.matched_listing:=null;
+    new.matched_generation:=null;
+  end if;
+  return new;
+end $$;
+revoke all on function private.check_buyer_selection() from public,anon,authenticated,service_role;
+create trigger check_buyer_selection before insert or update on public.buyer_requests
+  for each row execute function private.check_buyer_selection();
+
+create function private.clear_buyer_selection() returns trigger language plpgsql
+security definer set search_path='' as $$
+begin
+  if tg_op='DELETE' or (old.status='approved' and new.status<>'approved') then
+    update public.buyer_requests set status='pending' where matched_listing=old.id;
+  end if;
+  return null;
+end $$;
+revoke all on function private.clear_buyer_selection() from public,anon,authenticated,service_role;
+create trigger clear_buyer_selection after update or delete on public.properties
+  for each row execute function private.clear_buyer_selection();
+
 commit;

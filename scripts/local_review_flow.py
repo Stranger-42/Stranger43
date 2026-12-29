@@ -97,6 +97,35 @@ def exercise_review(anon, server, sessions, message_id):
     require(status in (401,403),"Manager could directly falsify queue receipt")
     require(approve(manager,pid,version)==(200,False),"Approval replay")
     require_states(expected,1)
+    request_id=str(uuid.uuid4())
+    request_filter={"id":"eq."+request_id}
+    buyer=dict(id=request_id,buyer_name="Private fixture",buyer_phone="0000000000",
+               transaction_type="sale",property_type="apartment",neighborhood="العقبة",
+               budget_min_jod=42000,budget_max_jod=42000,area_min_sqm=100,area_max_sqm=100)
+    require(manager.rest("POST","buyer_requests",body=buyer,prefer="return=minimal")[0]==201,"Request fixture")
+    def matches(api):
+        return api.rest("POST","rpc/buyer_candidates",body={"p_request":request_id})
+    def change_request(fields):
+        return manager.rest("PATCH","buyer_requests",request_filter,fields,prefer="return=minimal")[0]
+    for client in (anon,sessions["ordinary"],sessions["inactive"],server):
+        require(matches(client)[0] in (401,403,404),"Unauthorized buyer matches")
+    for key,value in (("transaction_type","rent"),("property_type","villa"),("neighborhood","البلد"),
+                      ("budget_min_jod",None),("area_min_sqm",None)):
+        patch={key:value}
+        if key=="budget_min_jod": patch["budget_max_jod"]=41999
+        if key=="area_min_sqm": patch["area_max_sqm"]=99
+        require(change_request(patch)==204 and matches(manager)==(200,[]),"Incorrect buyer match")
+        require(change_request({k:buyer[k] for k in patch})==204,"Restore buyer bounds")
+    expected_row=dict(listing=pid,generation=1,number_label=str(get(manager,"properties","listing_number")[0]["listing_number"]),
+                      title=payload["p_title"],price=42000,sqm=100)
+    require(matches(manager)==(200,[expected_row]),"Inclusive match or private projection")
+    require(change_request(dict(neighborhood=None,area_min_sqm=None,budget_max_jod=None))==204
+            and matches(manager)==(200,[expected_row]),"Open bounds")
+    choice=dict(status="matched",matched_listing=pid,matched_generation=1)
+    require(change_request(dict(status="matched"))==409,"Unbound match")
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        require(sorted(pool.map(change_request,[choice,choice]))==[204,409],"Duplicate match")
+    require(matches(manager)==(200,[]),"Repeated suggestion")
     require(set_status("rejected") in (200,204),"Withdrawal failed")
     require_states({k:"cancelled" for k in expected},1)
     require(get(anon,"published_properties")==[],"Withdrawn property remained visible")
@@ -107,6 +136,11 @@ def exercise_review(anon, server, sessions, message_id):
     require(approve(manager,pid,version)==(200,False),"Old generation reused")
     review_fixture(manager,pid)
     require_states(expected,2)
+    require(matches(manager)==(200,[dict(expected_row,generation=2)]) and change_request(choice)==409,
+            "Withdrawn match or old generation reused")
+    require(change_request(dict(choice,matched_generation=2))==204,"New generation refused")
+    require(change_request(dict(status="closed"))==204 and matches(manager)==(200,[]),"Closed request")
+    print("PASS: buyer matching ACL, bounds, private projection, concurrent selection, withdrawal and generation",flush=True)
     public=get(anon,"published_properties")
     def decision(api, **kw):
         return api.rest("POST","rpc/review_valuation",body={"p_listing":pid,"p_expected":rev,**kw})

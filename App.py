@@ -289,21 +289,25 @@ def buyer_form(sb):
         with a:
             name=st.text_input("الاسم *")
             phone=st.text_input("الهاتف *")
-            typ=st.selectbox("نوع العقار المطلوب",list(PT))
-            trans=st.selectbox("شراء أم استئجار؟",list(TT))
+            typ=st.selectbox("نوع العقار المطلوب",list(PT),index=None)
+            trans=st.selectbox("شراء أم استئجار؟",list(TT),index=None)
         with b:
             area=st.selectbox("المنطقة المفضلة",["لا يوجد تفضيل"]+AREAS)
             low=st.number_input("الميزانية من",min_value=0,value=0,step=500)
             high=st.number_input("الميزانية إلى",min_value=0,value=0,step=500)
+            small=st.number_input("المساحة المطلوبة من م²",min_value=0,step=10)
+            large=st.number_input("المساحة المطلوبة إلى م²",min_value=0,step=10)
+            st.caption("الصفر يعني دون حد للميزانية أو المساحة.")
         details=st.text_area("تفاصيل أخرى")
         send=st.form_submit_button("إرسال طلب البحث")
     if send:
         if not name.strip() or not phone.strip(): st.error("الاسم والهاتف مطلوبان."); return
-        if low and high and high<low: st.error("الحد الأعلى أقل من الحد الأدنى."); return
+        if not typ or not trans: st.error("اختر نوع العقار والعملية."); return
+        if (high and high<low) or (large and large<small): st.error("الحد الأعلى أقل من الحد الأدنى."); return
         try:
-            sb.table("buyer_requests").insert({"buyer_name":name.strip(),"buyer_phone":phone.strip(),"property_type":PT[typ],"transaction_type":TT[trans],"region":"العقبة","neighborhood":None if area=="لا يوجد تفضيل" else area,"budget_min_jod":low or None,"budget_max_jod":high or None,"details":details or None}, returning="minimal").execute()
+            sb.table("buyer_requests").insert({"buyer_name":name.strip(),"buyer_phone":phone.strip(),"property_type":PT[typ],"transaction_type":TT[trans],"region":"العقبة","neighborhood":None if area=="لا يوجد تفضيل" else area,"area_min_sqm":small or None,"area_max_sqm":large or None,"budget_min_jod":low or None,"budget_max_jod":high or None,"details":details or None}, returning="minimal").execute()
             st.success("تم استلام طلبك وسنراجعه ونطابقه مع العقارات المناسبة.")
-        except Exception as e: st.error(f"تعذر إرسال الطلب: {e}")
+        except Exception: st.error("تعذر إرسال الطلب.")
 
 
 def whatsapp_review_panel(sb):
@@ -567,14 +571,37 @@ def admin_page(sb):
                             st.rerun()
                         except Exception as e: st.error(f"تعذر الرفض: {e}")
     with t2:
+        st.caption("المطابقة داخلية فقط. غياب الحي أو أحد الحدود يعني عدم تقييد هذا الحقل. عند طلب مساحة نستبعد العقار مجهول المساحة.")
         for r in reqs:
-            candidates=[p for p in props if p["status"]=="approved" and p["property_type"]==r["property_type"] and p["transaction_type"]==r["transaction_type"] and (not r.get("neighborhood") or p.get("neighborhood")==r["neighborhood"]) and (not r.get("budget_min_jod") or float(p["price_jod"])>=float(r["budget_min_jod"])) and (not r.get("budget_max_jod") or float(p["price_jod"])<=float(r["budget_max_jod"]))]
             with st.expander(f"{r['buyer_name']} · {r['buyer_phone']} · {r['status']}"):
                 st.write(f"المطلوب: {PT_AR.get(r['property_type'])} / {TT_AR.get(r['transaction_type'])} · {r.get('neighborhood') or 'كل العقبة'}")
-                st.write(f"عدد العقارات المطابقة: {len(candidates)}")
-                for p in candidates[:5]: st.write(f"#{p.get('listing_number')} — {p['title']} — {money(p['price_jod'],p['transaction_type']=='rent')}")
-                if r["status"]!="matched" and st.button("تسجيل المطابقة",key=f"match_{r['id']}"):
-                    sb.table("buyer_requests").update({"status":"matched"}).eq("id",r["id"]).execute(); st.rerun()
+                if r["status"] == "matched":
+                    chosen=next((p for p in props if p["id"]==r.get("matched_listing") and p["status"]=="approved"),None)
+                    if chosen:
+                        st.write(f"العقار المطابق #{chosen['listing_number']} · {chosen['title']}")
+                if r["status"] != "pending":
+                    continue
+                if not st.checkbox("عرض العقارات المطابقة",key=f"show_matches_{r['id']}"):
+                    continue
+                try:
+                    candidates=sb.rpc("buyer_candidates",{"p_request":r["id"]}).limit(20).execute().data or []
+                    if not candidates:
+                        st.info("لا توجد مطابقة حالياً.")
+                    for p in candidates:
+                        st.write(f"#{p['number_label']} — {p['title']} — {money(p['price'],r['transaction_type']=='rent')}")
+                        if p["sqm"] is not None:
+                            st.write(f"{p['sqm']} م²")
+                        if st.button("تسجيل المطابقة",key=f"match_{r['id']}_{p['listing']}_{p['generation']}"):
+                            saved=sb.table("buyer_requests").update({
+                                "status":"matched","matched_listing":p["listing"],
+                                "matched_generation":p["generation"]}).eq("id",r["id"]).eq("status","pending").execute()
+                            if saved.data:
+                                st.rerun()
+                            st.warning("تغيّر الطلب. حدّث النتائج.")
+                    if len(candidates)==20:
+                        st.caption("تظهر أحدث 20 مطابقة فقط.")
+                except Exception:
+                    st.warning("تعذّر تأكيد المطابقة. حدّث الطلب والإعلانات.")
     with t3:
         for i in inquiries:
             with st.container(border=True):
