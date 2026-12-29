@@ -17,7 +17,7 @@ create table private.notice_permissions (
   id uuid primary key default gen_random_uuid(),
   destination_id uuid not null references private.notice_destinations,
   scope text not null check(scope='whatsapp_listing_alerts'),
-  proof_source text not null check(proof_source in ('verified_form','verified_inbound')),
+  proof_source text not null check(proof_source='verified_inbound'),
   proof_kind text not null check(proof_kind='explicit_opt_in'),
   proof_ref uuid not null unique,
   reviewed_by uuid not null,
@@ -50,6 +50,79 @@ alter table private.notice_deliveries enable row level security;
 revoke all on private.notice_destinations,private.notice_permissions,private.notice_deliveries
   from public,anon,authenticated,service_role;
 
+-- Synthetic account bindings are provisioned by the isolated fixture only.
+-- The app cannot create a binding, choose the sender or read a challenge.
+create table private.notice_fixture_bindings (
+  subject uuid primary key references auth.users(id),
+  sender_digest bytea not null unique,
+  account_id text not null,
+  phone_id text not null
+);
+create table private.notice_verifications (
+  subject uuid primary key references private.notice_fixture_bindings,
+  requested_at timestamptz not null,
+  expires_at timestamptz not null,
+  challenge_digest bytea unique,
+  verified_at timestamptz,
+  proof uuid unique,
+  check ((proof is null)=(verified_at is null))
+);
+alter table private.notice_fixture_bindings enable row level security;
+alter table private.notice_verifications enable row level security;
+revoke all on private.notice_fixture_bindings,private.notice_verifications
+  from public,anon,authenticated,service_role;
+
+create function public.my_notice_status() returns text
+language sql stable security definer set search_path='' as $$
+  select case
+    when auth.uid() is null or not exists(select 1 from private.notice_fixture_bindings where subject=auth.uid())
+      then 'unavailable'
+    when exists(select 1 from private.notice_destinations d join private.notice_permissions p
+        on d.id=p.destination_id where d.subject=auth.uid() and p.withdrawn_at is null)
+      then 'active_simulation'
+    else coalesce((select case when expires_at<=statement_timestamp() then 'expired'
+        when verified_at is null then 'pending_verification' else 'pending_review' end
+        from private.notice_verifications where subject=auth.uid()),'inactive') end;
+$$;
+
+create function public.request_notice_verification(p_confirmed boolean) returns text
+language plpgsql security definer set search_path='' as $$
+declare current_state text;
+begin
+  if auth.uid() is null or p_confirmed is not true then
+    raise exception 'Explicit request required' using errcode='22023';
+  end if;
+  perform pg_advisory_xact_lock(hashtextextended(auth.uid()::text,1));
+  current_state:=public.my_notice_status();
+  if current_state not in ('inactive','expired') then return current_state; end if;
+  insert into private.notice_verifications(subject,requested_at,expires_at)
+    values(auth.uid(),clock_timestamp(),clock_timestamp()+interval '5 minutes')
+    on conflict(subject) do update set requested_at=excluded.requested_at,expires_at=excluded.expires_at,
+      challenge_digest=null,verified_at=null,proof=null;
+  return 'pending_verification';
+end $$;
+
+-- Called only on a local DB socket by the synthetic signed-webhook handler.
+create function private.consume_notice_fixture(p_subject uuid,p_sender bytea,p_account text,
+    p_phone text,p_digest bytea) returns uuid
+language plpgsql security invoker set search_path='' as $$
+declare result uuid;
+begin
+  perform pg_advisory_xact_lock(hashtextextended(p_subject::text,1));
+  update private.notice_verifications v set verified_at=clock_timestamp(),proof=gen_random_uuid(),
+      challenge_digest=null
+    from private.notice_fixture_bindings b
+    where v.subject=p_subject and b.subject=v.subject and b.sender_digest=p_sender
+      and b.account_id=p_account and b.phone_id=p_phone and v.challenge_digest=p_digest
+      and v.expires_at>clock_timestamp() and v.verified_at is null returning v.proof into result;
+  return result;
+end $$;
+revoke all on function private.consume_notice_fixture(uuid,bytea,text,text,bytea)
+  from public,anon,authenticated,service_role;
+revoke all on function public.my_notice_status(),public.request_notice_verification(boolean)
+  from public,anon,authenticated,service_role;
+grant execute on function public.my_notice_status(),public.request_notice_verification(boolean) to authenticated;
+
 create function public.record_notice_opt_in(p_subject uuid,p_scope text,p_source text,p_proof uuid,p_confirmed boolean)
 returns uuid language plpgsql security definer set search_path='' as $$
 declare dest uuid; prior private.notice_permissions%rowtype;
@@ -60,7 +133,7 @@ begin
   end if;
   if p_confirmed is not true or p_scope is distinct from 'whatsapp_listing_alerts'
      or p_subject is null or p_proof is null or p_source is null
-     or p_source not in ('verified_form','verified_inbound') then
+     or p_source<>'verified_inbound' then
     raise exception 'Explicit evidence required' using errcode='22023';
   end if;
   perform pg_advisory_xact_lock(hashtextextended(p_subject::text, 1));
@@ -72,6 +145,11 @@ begin
       return dest;
     end if;
     raise exception 'Evidence already used' using errcode='23505';
+  end if;
+  delete from private.notice_verifications where subject=p_subject and proof=p_proof
+    and verified_at is not null and expires_at>clock_timestamp();
+  if not found then
+    raise exception 'Verified reference required' using errcode='23505';
   end if;
   insert into private.notice_permissions(destination_id,scope,proof_source,proof_kind,proof_ref,reviewed_by)
     values(dest,p_scope,p_source,'explicit_opt_in',p_proof,auth.uid());
@@ -88,6 +166,7 @@ begin
     raise exception 'Not authorized' using errcode='42501';
   end if;
   perform pg_advisory_xact_lock(hashtextextended(p_subject::text, 1));
+  delete from private.notice_verifications where subject=p_subject;
   select id into dest from private.notice_destinations where subject=p_subject for update;
   update private.notice_permissions set withdrawn_at=clock_timestamp(),withdrawn_by=auth.uid()
     where destination_id=dest and withdrawn_at is null returning id into permission;

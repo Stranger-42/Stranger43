@@ -6,6 +6,7 @@ from pathlib import Path
 import streamlit as st
 from supabase import Client, create_client
 from whatsapp_review import review_widget
+from notice_panel import notice_panel
 from aqaba_catalog import AREAS, PT
 from deployment_config import validate_deployment
 from listing_share import listing_id, listing_url, public_share_text, whatsapp_share_url
@@ -85,7 +86,7 @@ def is_admin(sb):
 
 
 def admin_login(sb):
-    with st.sidebar.expander("🔐 دخول الإدارة"):
+    with st.sidebar.expander("🔐 تسجيل الدخول"):
         if st.session_state.get("user_id"):
             st.write(st.session_state.get("user_email"))
             if st.button("تسجيل الخروج"):
@@ -425,6 +426,8 @@ if Path("banner.jpg").exists(): st.image("banner.jpg",use_container_width=True)
 if not sb:
     st.error("إعدادات الاتصال غير مكتملة أو غير مطابقة للبيئة المعتمدة. راجع إعدادات Secrets ودليل الإعداد؛ لم يبدأ الاتصال بقاعدة البيانات."); st.stop()
 admin_login(sb)
+if secret("AQABA_NOTICE_SIMULATION") == "isolated-test":
+    notice_panel(st, sb, st.session_state.get("user_id"))
 if st.session_state.get("user_id") and is_admin(sb):
     st.sidebar.success("تم تفعيل صلاحيات الإدارة")
     admin_page(sb)
