@@ -335,4 +335,84 @@ create policy listing_file_delete on storage.objects as restrictive for delete t
 create policy listing_file_read on storage.objects as restrictive for select to anon
   using (bucket_id<>'property-images' or exists(select 1 from public.property_images pi
     where pi.bucket_id='property-images' and pi.object_path=storage.objects.name));
+-- Private append-only decisions. Never join the private estimate into public searches.
+create table private.valuation_decisions (
+  listing uuid not null references public.properties(id) on delete cascade,
+  version bigint not null,
+  amount bigint not null check(amount between 1 and 99999999999),
+  notes text not null check(length(notes)<=1000),
+  snapshot bigint,
+  action text not null check(action in ('save','show','hide','withdraw')),
+  reviewer uuid not null default auth.uid(),
+  decided_at timestamptz not null default clock_timestamp(),
+  primary key(listing,version)
+);
+alter table private.valuation_decisions enable row level security;
+revoke all on private.valuation_decisions from public,anon,authenticated,service_role;
+
+create function public.review_valuation(p_listing uuid,p_expected timestamptz,
+  p_action text default 'read',p_version bigint default null,p_amount bigint default null,
+  p_notes text default null) returns jsonb
+language plpgsql security definer set search_path='' as $$
+declare v private.valuation_decisions%rowtype; state text;
+begin
+  if auth.uid() is null or not exists(select from public.admin_users
+    where user_id=auth.uid() and active for share) or private.is_admin() is not true then
+    raise exception 'Manager required' using errcode='42501';
+  end if;
+  select status into state from public.properties where id=p_listing
+    and updated_at=p_expected and status in ('pending','approved') for update;
+  if not found then raise exception 'Stale listing' using errcode='40001'; end if;
+  select * into v from private.valuation_decisions where listing=p_listing order by version desc limit 1;
+  v.version:=coalesce(v.version,0);
+  if p_action='read' then
+    return jsonb_build_object('version',v.version,'amount',v.amount,'notes',v.notes,
+      'snapshot',v.snapshot,'action',v.action,'decided_at',v.decided_at);
+  end if;
+  if p_version is distinct from v.version then raise exception 'Stale decision' using errcode='40001'; end if;
+  if p_action='save' then
+    v.amount:=p_amount;
+    v.notes:=coalesce(p_notes,'');
+    if state='pending' then v.snapshot:=null; end if;
+  elsif state='pending' and p_action in ('show','hide') and v.amount is not null
+        and p_amount is null and p_notes is null then
+    v.snapshot:=case when p_action='show' then v.amount end;
+  else raise exception 'Invalid decision' using errcode='22023'; end if;
+  insert into private.valuation_decisions(listing,version,amount,notes,snapshot,action)
+    values(p_listing,v.version+1,v.amount,v.notes,v.snapshot,p_action);
+  if state='pending' then
+    update public.properties set updated_at=clock_timestamp() where id=p_listing;
+  end if;
+  return 'true'::jsonb;
+end $$;
+revoke all on function public.review_valuation(uuid,timestamptz,text,bigint,bigint,text)
+  from public,anon,authenticated,service_role;
+grant execute on function public.review_valuation(uuid,timestamptz,text,bigint,bigint,text) to authenticated;
+
+create function private.reset_valuation() returns trigger language plpgsql security definer set search_path='' as $$
+begin
+  insert into private.valuation_decisions(listing,version,amount,notes,snapshot,action)
+    select new.id,version+1,amount,notes,null,'withdraw' from
+      (select * from private.valuation_decisions where listing=new.id order by version desc limit 1) v
+    where snapshot is not null;
+  return new;
+end $$;
+revoke all on function private.reset_valuation() from public,anon,authenticated,service_role;
+create trigger reset_valuation after update on public.properties for each row
+  when (old.status<>new.status and new.status<>'approved') execute function private.reset_valuation();
+
+create function private.visible_valuation(pid uuid) returns bigint language sql stable
+security definer set search_path='' as $$
+  select d.snapshot from private.valuation_decisions d join public.properties p on p.id=d.listing
+    where p.id=pid and p.status='approved' order by d.version desc limit 1
+$$;
+revoke all on function private.visible_valuation(uuid) from public,service_role;
+grant execute on function private.visible_valuation(uuid) to anon,authenticated;
+create or replace view public.published_properties with (security_invoker=true) as
+select id, listing_number, title, description, property_type, transaction_type,
+  region, neighborhood, price_jod, area_sqm, bedrooms, bathrooms, floor,
+  building_floors, land_zoning, status, submitted_at, approved_at,
+  published_at, created_at, updated_at, private.visible_valuation(id) as disclosed_value_jod
+from public.properties where status='approved';
+
 commit;

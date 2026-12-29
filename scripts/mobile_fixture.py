@@ -37,6 +37,8 @@ def table(name):
                                    "whatsapp_messages":messages}.get(name, [])
     def update(values):
         assert values["status"] == "pending"
+        if "valuation" in st.session_state:
+            st.session_state.valuation["snapshot"]=None
         st.session_state.phase = "pending"
         return q
     q.update.side_effect = update
@@ -44,6 +46,20 @@ def table(name):
 
 
 def rpc(name, body):
+    if name == "review_valuation":
+        val = st.session_state.setdefault("valuation",dict(amount=None,notes=None,snapshot=None,version=0))
+        response = MagicMock()
+        if "p_action" in body:
+            assert body["p_version"] == val["version"]
+            val["version"] += 1
+            if body["p_action"]=="save":
+                val.update(amount=body["p_amount"],notes=body["p_notes"],snapshot=None)
+            else:
+                val["snapshot"]=val["amount"] if body["p_action"]=="show" else None
+            response.execute.return_value.data = True
+        else:
+            response.execute.return_value.data = val
+        return response
     if name in ("list_wa_review_images","select_wa_review_image","cancel_wa_review_image"):
         assert body["p_listing"]==pending["id"] and body["p_expected"]=="fixture"
         response = MagicMock()

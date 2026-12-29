@@ -78,6 +78,11 @@ with sync_playwright() as pw:
         text("موافقة ونشر").wait_for()
         text("موافقة ونشر").evaluate("e=>e.scrollIntoView({block:'center'})")
         shot("manager")
+        page.get_by_label("التقييم الداخلي بالدينار").fill("876543")
+        text("حفظ التقييم الخاص").tap()
+        text("اختيار إظهار القيمة المحفوظة", exact=False).tap()
+        text("التقييم المقرر عرضه بعد الاعتماد · 876,543", exact=False).wait_for()
+        shot("valuation")
         text("موافقة ونشر").tap()
         text("تم اعتماد الإعلان للموقع.").wait_for()
         text("سحب إعلان منشور لإعادة المراجعة").tap()
@@ -85,11 +90,14 @@ with sync_playwright() as pw:
         withdraw.evaluate("e=>e.scrollIntoView({block:'center'})")
         shot("withdraw")
         withdraw.tap()
+        text("التقييم المقرر عرضه بعد الاعتماد · مخفي").wait_for()
         text("موافقة ونشر").wait_for()
         page.get_by_role("tab",name="وارد واتساب").tap()
         text("اختيار مصادر المسودة",exact=False).tap()
         for ident in ("00000001","00000002"):
-            combo=page.get_by_role("combobox").first
+            combo=page.locator('[data-testid="stMultiSelect"]').get_by_role("combobox").first
+            combo.evaluate("e=>e.scrollIntoView({block:'center'})")
+            page.wait_for_timeout(400)
             combo.tap()
             page.get_by_role("option").filter(has_text=ident).tap()
             page.keyboard.press("Escape")

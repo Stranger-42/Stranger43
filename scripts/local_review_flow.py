@@ -96,6 +96,43 @@ def exercise_review(anon, server, sessions, message_id):
     require(approve(manager,pid,version)==(200,False),"Old generation reused")
     review_fixture(manager,pid)
     require_states(expected,2)
+    public=get(anon,"published_properties")
+    def decision(api, **kw):
+        return api.rest("POST","rpc/review_valuation",body={"p_listing":pid,"p_expected":rev,**kw})
+    def revision():
+        return get(manager,"properties","updated_at")[0]["updated_at"]
+    rev=revision()
+    save=dict(p_action="save",p_version=0,p_amount=876543,p_notes="private-note-sentinel")
+    for api in (anon,sessions["ordinary"],sessions["inactive"],server):
+        for args in ({},save):
+            require(decision(api,**args)[0] in (401,403,404),"Private valuation accessible")
+    def race(_):
+        return decision(API(manager.url,manager.key,manager.token),**save)[0]
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        require(list(pool.map(race,range(2))).count(200)==1,"Concurrent decision not fenced")
+    require(get(anon,"published_properties")==public and revision()==rev,"Private save changed publication")
+    require(decision(manager,p_action="show",p_version=1)[0]==400,"Approved disclosure allowed")
+    require(set_status("pending") in (200,204),"Withdraw failed")
+    require_states({k:"cancelled" for k in expected},2)
+    rev=revision()
+    require(decision(manager)[1]["notes"]==save["p_notes"],"Missing private notes")
+    require(decision(manager,p_action="show",p_version=1)==(200,True),"Snapshot failed")
+    require(approve(manager,pid,rev)==(200,False) and not get(anon,"published_properties"),"Stale disclosure")
+    review_fixture(manager,pid)
+    require_states(expected,3)
+    rev=revision()
+    require(decision(manager,**{**save,"p_version":2,"p_amount":987654})==(200,True),"Private edit failed")
+    for api in (anon,sessions["ordinary"],sessions["inactive"]):
+        row=get(api,"published_properties")[0]
+        require(row["disclosed_value_jod"]==876543 and "987654" not in str(row)
+                and save["p_notes"] not in str(row),"Snapshot leak")
+    require(set_status("pending") in (200,204),"Second withdrawal failed")
+    rev=revision()
+    require(decision(manager)[1]["snapshot"] is None,"Disclosure retained")
+    review_fixture(manager,pid)
+    require_states(expected,4)
+    require(get(anon,"published_properties")[0]["disclosed_value_jod"] is None,"Implicit disclosure")
+    print("PASS: private valuation ACL, concurrent edit, frozen disclosure, withdrawal and hidden reapproval",flush=True)
     print("PASS: atomic manager approval, queue isolation, no external sends, replay and withdrawal",flush=True)
     status,_=manager.rest("DELETE","properties",{"id":"eq."+pid},prefer="return=minimal")
     require(status in (200,204) and jobs()==[],"Synthetic property cleanup failed")

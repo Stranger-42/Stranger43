@@ -209,6 +209,8 @@ def public_page(sb):
             st.subheader(p["title"])
             st.write(f"{PT_AR.get(p['property_type'],'عقار')} {TT_AR.get(p['transaction_type'],'')} · {p.get('neighborhood') or 'العقبة'}")
             st.markdown(f"### {money(p.get('price_jod'),p.get('transaction_type')=='rent')}")
+            if p.get("disclosed_value_jod"):
+                st.write("تقييم الإدارة التقديري · "+money(p["disclosed_value_jod"]))
             meta=[]
             if p.get("area_sqm"): meta.append(f"المساحة {p['area_sqm']} م²")
             if p.get("bedrooms"): meta.append(f"غرف النوم {p['bedrooms']}")
@@ -422,6 +424,46 @@ def remember_cancel_image(pid, mid, revision):
     st.session_state["cancel_image"] = (pid,mid,revision)
 
 
+def valuation_panel(sb, listing):
+    args = {"p_listing":listing["id"], "p_expected":listing["updated_at"]}
+    try:
+        v = sb.rpc("review_valuation", args).execute().data
+        args["p_version"] = v["version"]
+    except Exception:
+        st.warning("تعذّر التحقق من التقييم. حدّث الصفحة قبل الاعتماد.")
+        return False
+    key = f"val_{listing['id']}_{listing['updated_at']}_{v['version']}"
+    pending = listing["status"] == "pending"
+    label = "التقييم المقرر عرضه بعد الاعتماد" if pending else "التقييم المنشور"
+    st.write(label + " · " + (money(v["snapshot"]) if v["snapshot"] else "مخفي"))
+    with st.form(key):
+        amount = st.number_input("التقييم الداخلي بالدينار", min_value=1, max_value=99999999999,
+                                 value=v["amount"], step=1, key=key+"_amount")
+        notes = st.text_area("ملاحظات التقييم الخاصة", value=v["notes"] or "", max_chars=1000, key=key+"_notes")
+        st.caption("الحفظ الخاص يلغي اختيار الإظهار للمسودة. النسخة المنشورة تبقى ثابتة حتى السحب.")
+        save = st.form_submit_button("حفظ التقييم الخاص")
+    if save:
+        if not amount:
+            st.warning("أدخل قيمة صحيحة بالدينار.")
+            return False
+        args.update(p_action="save", p_amount=amount, p_notes=notes)
+    elif pending and v["amount"]:
+        if v["snapshot"]:
+            if st.button("إخفاء التقييم", key=key+"_hide"):
+                args["p_action"]="hide"
+        elif st.button("اختيار إظهار القيمة المحفوظة بعد الاعتماد · "+money(v["amount"]), key=key+"_show"):
+            args["p_action"]="show"
+    if "p_action" in args:
+        try:
+            if sb.rpc("review_valuation", args).execute().data is True:
+                st.rerun()
+        except Exception:
+            pass
+        st.warning("تعذّر حفظ القرار. أعد تحميل النسخة وراجعها.")
+        return False
+    return True
+
+
 def admin_page(sb):
     cancel = st.session_state.pop("cancel_image", None)
     if cancel:
@@ -482,6 +524,13 @@ def admin_page(sb):
                         st.warning("تغيّر الإعلان. حدّث الصفحة قبل السحب.")
                     except Exception:
                         st.error("تعذّر سحب الإعلان.")
+        approved = {p["id"]:p for p in props if p["status"]=="approved"}
+        if approved:
+            with st.expander("التقييم الخاص للإعلانات المنشورة"):
+                chosen = st.selectbox("اختر إعلاناً",list(approved),index=None,
+                    format_func=lambda i: f"#{approved[i]['listing_number']} · {approved[i]['title']}")
+                if chosen:
+                    valuation_panel(sb, approved[chosen])
         if not pending: st.info("لا توجد إعلانات بانتظار المراجعة.")
         for p in pending:
             with st.expander(f"{p['title']} — #{p.get('listing_number','')}",expanded=True):
@@ -490,7 +539,7 @@ def admin_page(sb):
                 st.write(f"{PT_AR.get(p['property_type'])} / {TT_AR.get(p['transaction_type'])} · {p.get('neighborhood')} · {money(p.get('price_jod'),p['transaction_type']=='rent')}")
                 st.write(p.get("description") or "")
                 imgs=sb.table("property_images").select("object_path").eq("property_id",p["id"]).execute().data or []
-                images_ready = True
+                images_ready = valuation_panel(sb, p)
                 for im in imgs:
                     url=signed_image(sb,"property-images",im["object_path"],120)
                     if url: st.image(url,width=240)

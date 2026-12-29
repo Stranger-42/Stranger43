@@ -145,7 +145,7 @@ def exercise(url, key, email, password, *, anon_token=None, check_roles=None, ch
         require(len(public) == 1 and public[0]["status"] == "approved", "Approved listing did not become public.")
         allowed = {"id", "listing_number", "title", "description", "property_type", "transaction_type", "region",
                    "neighborhood", "price_jod", "area_sqm", "bedrooms", "bathrooms", "floor", "building_floors",
-                   "land_zoning", "status", "submitted_at", "approved_at", "published_at", "created_at", "updated_at"}
+                   "land_zoning", "status", "submitted_at", "approved_at", "published_at", "created_at", "updated_at", "disclosed_value_jod"}
         require(set(public[0]) <= allowed, "Unexpected fields appeared in public view.")
         status, _ = anon.rest("GET", "properties", {"select": "owner_contact_phone", "id": "eq." + pid})
         require(status in (401, 403), "Anonymous user could read private property column directly.")
