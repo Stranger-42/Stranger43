@@ -78,6 +78,15 @@ def exercise_review(anon, server, sessions, message_id):
     print("PASS: revision RPC, active manager only, direct PATCH denied, stale field and concurrent approval")
     expected={"website":"published","facebook":"manual_share","whatsapp_groups":"manual_share","whatsapp_customers":"blocked"}
     require_states(expected,1)
+    def filtered():
+        code,rows=anon.rest("GET","published_properties",{
+            "select":"id,title,price_jod,area_sqm","id":"eq."+pid,"published_at":"not.is.null",
+            "property_type":"eq.apartment","transaction_type":"eq.sale","neighborhood":"eq.العقبة",
+            "and":"(price_jod.gte.42000,price_jod.lte.42000,area_sqm.gte.100,area_sqm.lte.100)"})
+        require(code==200,"Catalog filter failed")
+        return rows
+    require(filtered()==[dict(id=pid,title=payload["p_title"],price_jod=42000,area_sqm=100)],
+            "Inclusive public search failed")
     public=get(anon,"published_properties")
     require(len(public)==1 and public[0]["status"]=="approved" and public[0]["description"]=="Reviewed public details"
         and not ({"owner_contact_phone","owner_contact_name","address_private","admin_notes"} & public[0].keys()),"Public data invalid")
@@ -91,6 +100,8 @@ def exercise_review(anon, server, sessions, message_id):
     require(set_status("rejected") in (200,204),"Withdrawal failed")
     require_states({k:"cancelled" for k in expected},1)
     require(get(anon,"published_properties")==[],"Withdrawn property remained visible")
+    require(filtered()==[], "Withdrawn result in filtered catalog")
+    print("PASS: inclusive public price and area filters, withdrawal refresh",flush=True)
     require(set_status("approved") in (400,403),"Reapproval skipped pending state")
     require(set_status("pending") in (200,204),"Withdrawal failed")
     require(approve(manager,pid,version)==(200,False),"Old generation reused")

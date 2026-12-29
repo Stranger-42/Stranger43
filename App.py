@@ -6,6 +6,7 @@ import streamlit as st
 from supabase import Client, create_client
 from whatsapp_review import review_widget
 from notice_panel import notice_panel
+from public_search import catalog
 from aqaba_catalog import AREAS, PT
 from deployment_config import validate_deployment
 from listing_share import listing_id, listing_url, public_share_text, whatsapp_share_url
@@ -155,33 +156,39 @@ def public_page(sb):
         if st.button("عرض جميع العقارات", key="clear_listing_link"):
             st.query_params.pop("listing", None)
             st.rerun()
-    if raw_listing:
-        typ = trans = "الكل"
-        area, q, max_price = "كل العقبة", "", 0
-    else:
+    filters = {}
+    if not raw_listing:
         c1,c2,c3=st.columns(3)
         with c1: q=st.text_input("بحث بالكلمات")
         with c2: typ=st.selectbox("نوع العقار",["الكل"]+list(PT))
         with c3: area=st.selectbox("المنطقة",["كل العقبة"]+AREAS)
-        c4,c5=st.columns(2)
-        with c4: trans=st.selectbox("العملية",["الكل"]+list(TT))
-        with c5: max_price=st.number_input("أعلى مبلغ بالدينار (0 = دون حد)",min_value=0,value=0,step=100, disabled=trans=="الكل",key=f"price_{trans}")
+        trans=st.selectbox("العملية",["الكل"]+list(TT))
+        st.caption("اختر بيع أو إيجار لتحديد السعر. الصفر يعني دون حد.")
+        left,right=st.columns(2)
+        with left:
+            low=st.number_input("أقل سعر بالدينار",0,step=100,disabled=trans=="الكل",key=f"low_{trans}")
+            small=st.number_input("أقل مساحة بالمتر المربع",0,step=10)
+        with right:
+            high=st.number_input("أعلى سعر بالدينار",0,step=100,disabled=trans=="الكل",key=f"high_{trans}")
+            large=st.number_input("أعلى مساحة بالمتر المربع",0,step=10)
+        if (high and low>high) or (large and small>large):
+            st.warning("الحد الأدنى يجب ألا يتجاوز الحد الأعلى.")
+            return
+        filters=dict(kind=PT.get(typ),operation=TT.get(trans),words=q,
+                     district=None if area=="كل العقبة" else area,
+                     price=(low,high),size=(small,large))
     try:
-        query = sb.table("published_properties").select("*").order("published_at",desc=True)
-        if raw_listing:
-            rows = query.eq("id", selected_listing).limit(1).execute().data or [] if selected_listing else []
-        else:
-            if typ != "الكل": query = query.eq("property_type", PT[typ])
-            if trans != "الكل": query = query.eq("transaction_type", TT[trans])
-            if area != "كل العقبة": query = query.eq("neighborhood", area)
-            if max_price and trans != "الكل": query = query.lte("price_jod", max_price)
-            rows = query.limit(200).execute().data or []
-    except Exception as e:
-        st.error(f"تعذر تحميل العقارات: {e}"); rows=[]
+        rows = [] if raw_listing and not selected_listing else catalog(sb,listing=selected_listing,**filters)
+    except Exception:
+        st.error("تعذر تحميل العقارات. حاول مجدداً.")
+        return
     if raw_listing and not rows:
         st.info("هذا العقار غير متاح للعامة حالياً.")
-    rows=[p for p in rows if (typ=="الكل" or p["property_type"]==PT[typ]) and (trans=="الكل" or p["transaction_type"]==TT[trans]) and (area=="كل العقبة" or p.get("neighborhood")==area) and (not max_price or float(p["price_jod"])<=max_price) and (not q.strip() or q.strip().lower() in (str(p.get("title",""))+str(p.get("description",""))+str(p.get("neighborhood",""))).lower())]
-    st.caption(f"عدد النتائج: {len(rows)}")
+    if len(rows)>200:
+        st.caption("نعرض أحدث 200 نتيجة. حدّد نطاقاً أضيق لعرض نتائج أخرى.")
+        rows=rows[:200]
+    else:
+        st.caption(f"عدد النتائج: {len(rows)}")
     if not raw_listing:
         for offset in range(0, len(rows), 3):
             with st.container(key=f"results_{offset}"):

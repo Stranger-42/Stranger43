@@ -14,7 +14,7 @@ secret = lambda *args: None
 is_admin = lambda sb: True
 items = [dict(id=str(uuid.UUID(int=i)), listing_number=i, property_type=k,
               transaction_type="rent" if i == 2 else "sale", title=t,
-              price_jod=v, neighborhood="الشاطئ", area_sqm=120,
+              price_jod=v, neighborhood="الشاطئ", area_sqm=120 if i==1 else 90 if i==2 else None, published_at="fixture",
               status="approved", description="تفاصيل تجريبية للعقار")
          for i, (k,t,v) in enumerate([("villa","فيلا مطلة على البحر",185000),
                                        ("apartment","شقة مفروشة",450),
@@ -31,7 +31,7 @@ sb = MagicMock()
 def table(name):
     q = MagicMock()
     q.select.return_value = q.order.return_value = q.limit.return_value = q
-    q.eq.return_value = q.lte.return_value = q.not_.is_.return_value = q
+    q.range.return_value = q.gte.return_value = q.eq.return_value = q.lte.return_value = q.not_.is_.return_value = q
     visible = [x for x in items if x["id"] == st.query_params.get("listing", x["id"])]
     q.execute.return_value.data = {"properties":[pending], "published_properties":visible,
                                    "whatsapp_messages":messages}.get(name, [])

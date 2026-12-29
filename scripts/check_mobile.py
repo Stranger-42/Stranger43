@@ -73,6 +73,36 @@ with sync_playwright() as pw:
         page.get_by_role("option",name="فيلا").tap()
         shot("search")
         assert cards.count()==1 and "فيلا" in cards.first.inner_text()
+        if os.getenv("CHECK_FILTERS") == "1":
+            def choose(name, option):
+                box = page.get_by_role("combobox",name=name,exact=True)
+                box.evaluate("e=>e.scrollIntoView({block:'center'})")
+                box.tap()
+                box.fill(option)
+                page.get_by_role("option",name=option,exact=True).tap()
+
+            def enter(name, value):
+                field = page.get_by_label(name,exact=True)
+                field.fill(str(value))
+                field.press("Enter")
+
+            assert page.get_by_label("أقل سعر بالدينار",exact=True).is_disabled()
+            choose("المنطقة","الشاطئ")
+            choose("العملية","بيع")
+            enter("أقل سعر بالدينار",185000)
+            enter("أعلى سعر بالدينار",185000)
+            enter("أقل مساحة بالمتر المربع",120)
+            enter("أعلى مساحة بالمتر المربع",119)
+            page.get_by_text("الحد الأدنى يجب",exact=False).wait_for()
+            enter("أعلى مساحة بالمتر المربع",120)
+            page.get_by_text("عدد النتائج: 1").wait_for()
+            shot("inclusive")
+            choose("العملية","إيجار")
+            page.get_by_text("عدد النتائج: 0").wait_for()
+            assert page.get_by_label("أعلى سعر بالدينار",exact=True).input_value()=="0"
+            shot("rent")
+            page.close()
+            continue
         page.goto(url+"?manager=1")
         text = page.get_by_text
         text("موافقة ونشر").wait_for()
