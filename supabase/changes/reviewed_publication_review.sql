@@ -362,14 +362,14 @@ begin
   end if;
   select status into state from public.properties where id=p_listing
     and updated_at=p_expected and status in ('pending','approved') for update;
-  if not found then raise exception 'Stale listing' using errcode='40001'; end if;
+  if not found then raise exception 'Stale listing' using errcode='PT409'; end if;
   select * into v from private.valuation_decisions where listing=p_listing order by version desc limit 1;
   v.version:=coalesce(v.version,0);
   if p_action='read' then
     return jsonb_build_object('version',v.version,'amount',v.amount,'notes',v.notes,
       'snapshot',v.snapshot,'action',v.action,'decided_at',v.decided_at);
   end if;
-  if p_version is distinct from v.version then raise exception 'Stale decision' using errcode='40001'; end if;
+  if p_version is distinct from v.version then raise exception 'Stale decision' using errcode='PT409'; end if;
   if p_action='save' then
     v.amount:=p_amount;
     v.notes:=coalesce(p_notes,'');

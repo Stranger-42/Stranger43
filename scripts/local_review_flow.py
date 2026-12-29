@@ -109,7 +109,7 @@ def exercise_review(anon, server, sessions, message_id):
     def race(_):
         return decision(API(manager.url,manager.key,manager.token),**save)[0]
     with ThreadPoolExecutor(max_workers=2) as pool:
-        require(list(pool.map(race,range(2))).count(200)==1,"Concurrent decision not fenced")
+        require(sorted(pool.map(race,range(2)))==[200,409],"Concurrent decision not fenced")
     require(get(anon,"published_properties")==public and revision()==rev,"Private save changed publication")
     require(decision(manager,p_action="show",p_version=1)[0]==400,"Approved disclosure allowed")
     require(set_status("pending") in (200,204),"Withdraw failed")
