@@ -5,6 +5,7 @@ from pathlib import Path
 
 import streamlit as st
 from supabase import Client, create_client
+from whatsapp_review import review_widget
 from aqaba_catalog import AREAS, PT
 from deployment_config import validate_deployment
 from listing_share import listing_id, listing_url, public_share_text, whatsapp_share_url
@@ -259,16 +260,19 @@ def buyer_form(sb):
 
 
 def whatsapp_review_panel(sb):
+    manager = is_admin(sb)
+    if not manager: return
     st.caption("الرسائل خاصة بالإدارة. إدخال التفاصيل العامة يتم يدوياً بعد التحقق من المالك؛ لا تُنشر الرسالة الأصلية.")
     try:
-        messages=sb.table("whatsapp_messages").select("id,sender_phone,message_text,source_kind,processing_status,property_id,received_at").not_.is_("source_account_id","null").order("received_at",desc=True).limit(100).execute().data or []
+        messages=sb.table("whatsapp_messages").select("id,source_account_id,source_phone_number_id,sender_phone,message_text,source_kind,processing_status,property_id,received_at").not_.is_("source_account_id","null").order("received_at",desc=True).limit(100).execute().data or []
     except Exception:
         st.info("صندوق الواتساب التجريبي غير متاح في هذه البيئة.")
         return
     if not messages: st.info("لا توجد رسائل واردة.")
+    review_widget(st, messages, manager=manager)
     for msg in messages:
         mid=msg["id"]
-        with st.expander(f"رسالة {msg.get('source_kind') or '—'} · {msg.get('processing_status') or '—'} · {msg.get('received_at') or ''}"):
+        with st.expander(f"رسالة {mid[:8]} · {msg.get('source_kind') or '—'} · {msg.get('processing_status') or '—'} · {msg.get('received_at') or ''}"):
             st.text(msg.get("message_text") or "لا يوجد نص متاح")
             st.caption(f"معرّف المرسل الخاص: {msg.get('sender_phone') or '—'}")
             if msg.get("property_id") or msg.get("processing_status")=="processed":
@@ -280,10 +284,10 @@ def whatsapp_review_panel(sb):
                 st.caption("الوسائط لم تُنزّل أو تُفرّغ آلياً بعد. لا تُرفق بها صور تلقائياً.")
             with st.form(f"wa_draft_{mid}"):
                 title=st.text_input("عنوان عام *",max_chars=120)
-                typ=st.selectbox("نوع العقار",list(PT))
-                operation=st.selectbox("بيع أم إيجار",list(TT))
-                area=st.selectbox("الحي",AREAS)
-                price=st.number_input("السعر بالدينار *",min_value=1,value=50000,step=500)
+                typ=st.selectbox("نوع العقار",list(PT),index=None)
+                operation=st.selectbox("بيع أم إيجار",list(TT),index=None)
+                area=st.selectbox("الحي",AREAS,index=None)
+                price=st.number_input("السعر بالدينار *",min_value=1,value=None,step=500)
                 sqm=st.number_input("المساحة م²",min_value=0.0,value=0.0,step=5.0)
                 desc=st.text_area("وصف عام محرر (بدون رقم هاتف أو عنوان خاص)",max_chars=4000)
                 owner=st.text_input("اسم المالك الخاص *",max_chars=120)
@@ -292,7 +296,7 @@ def whatsapp_review_panel(sb):
                 consent=st.checkbox("تحققت من إذن المالك ومن أن الحقول العامة لا تحتوي على معلومات خاصة.")
                 create=st.form_submit_button("إنشاء مسودة للمراجعة",use_container_width=True)
             if create:
-                if not consent or not title.strip() or not owner.strip() or not phone.strip():
+                if not all((typ, operation, area, price)) or not consent or not title.strip() or not owner.strip() or not phone.strip():
                     st.warning("أكمل البيانات وأكد إذن المالك.")
                     continue
                 try:

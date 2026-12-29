@@ -1,0 +1,27 @@
+from pathlib import Path
+from streamlit.testing.v1 import AppTest
+src=Path('App.py').read_text()
+panel=src[src.index("def whatsapp_review_panel"):src.index("def publication_panel")]
+script="""
+from unittest.mock import MagicMock
+import streamlit as st
+from whatsapp_review import review_widget
+from aqaba_catalog import PT,AREAS
+TT={'بيع':'sale','إيجار':'rent'}
+sb=MagicMock()
+def is_admin(sb): return True
+rows=[dict(id=str(i),source_account_id='1',source_phone_number_id='2',sender_phone='3',source_kind='text',processing_status='received',message_text=t) for i,t in enumerate(['أرض للبيع في الكرامة','45000 JOD'])]
+sb.table().select().not_.is_().order().limit().execute().data=rows
+""" + panel + """
+whatsapp_review_panel(sb)
+assert not sb.rpc.called
+"""
+at=AppTest.from_string(script).run()
+assert not at.exception
+at.multiselect[0].set_value(['0','1']).run()
+at.button[0].click().run()
+assert not at.exception and any("45000" in t.value for t in at.text)
+assert all(x.value is None for x in at.selectbox)
+assert at.number_input[0].value is None
+assert not any(c.value for c in at.checkbox)
+print("PASS real Streamlit panel selection, private preview, empty fields, zero RPC")

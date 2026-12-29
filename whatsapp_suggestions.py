@@ -44,10 +44,16 @@ _UNCERTAIN = re.compile(
 
 def suggest(*, text="", caption="", transcript=""):
     """Combine only evidence selected for the same property by the caller."""
+    return suggest_sources((text, caption, transcript))
+
+
+def suggest_sources(sources):
     values = {key: set() for key in ("price_jod", "area_sqm", "neighborhood", "property_type")}
     uncertain = set()
-    for source in (text, caption, transcript):
+    for source in sources:
         line = _clean(source)
+        if re.search(r"فيلا|فيلاّت|فيلات|فلل|فيللا|ڤيلا|villa|فلة", line):
+            uncertain.add("property_type")
         for key, pattern in (("neighborhood", _AREAS), ("property_type", _TYPES)):
             for match in pattern.finditer(line):
                 if re.search(r"(?:ليس|ليست|مش|غير|بالقرب من|قرب|بجانب|مقابل|قريب من|بدون) $", line[:match.start()]):
