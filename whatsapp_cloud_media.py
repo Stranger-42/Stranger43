@@ -5,7 +5,10 @@ Only scripted replies and a synthetic credential are supported. The reserved
 """
 from dataclasses import dataclass
 import re
+import json
+from ipaddress import ip_address
 from time import monotonic
+from typing import Iterable
 from urllib.parse import parse_qsl, unquote, urlsplit
 
 from whatsapp_media import Download, InvalidMedia, LIMITS, Source, _read
@@ -19,7 +22,7 @@ _ID = re.compile("[0-9]{1,128}")
 class Reply:
     status: int
     metadata: dict | None = None
-    chunks: tuple = ()
+    chunks: Iterable[bytes] = ()
     content_type: str = ""
     redirected: bool = False
 
@@ -39,6 +42,67 @@ class ScriptedTransport:
         if isinstance(response, Exception):
             raise response
         return response
+
+
+def _unique_fields(pairs):
+    if len(dict(pairs)) != len(pairs):
+        raise InvalidMedia
+    return dict(pairs)
+
+
+class ScriptedHTTP(ScriptedTransport):
+    """Simulate a pinned peer and streamed HTTP responses. No DNS or socket."""
+    def __init__(self, replies, *, addresses, peer, clock=monotonic):
+        super().__init__(replies)
+        self._addresses = tuple(addresses)
+        self._peer = peer
+        self._clock = clock
+
+    def get(self, url, *, headers, follow_redirects):
+        started = self._clock()
+        if self._peer not in self._addresses:
+            raise InvalidMedia
+        for address in self._addresses:
+            ip = ip_address(address)
+            if (not ip.is_global or ip.is_multicast or ip.is_reserved
+                    or getattr(ip, "ipv4_mapped", None) or "%" in address):
+                raise InvalidMedia
+        metadata = url.startswith("https://graph.facebook.com/")
+        if not metadata and not _safe_url(url):
+            raise InvalidMedia
+        reply = super().get(url, headers=headers, follow_redirects=follow_redirects)
+        if self._clock() - started >= 3:
+            raise TimeoutError
+        if reply.redirected or reply.status != 200:
+            return reply
+
+        def stream():
+            last = self._clock()
+            for chunk in reply.chunks:
+                now = self._clock()
+                if now - last >= 5 or now - started >= 20:
+                    raise TimeoutError
+                if not isinstance(chunk, bytes) or not 0 < len(chunk) <= 65536:
+                    raise InvalidMedia
+                yield chunk
+                last = now
+            now = self._clock()
+            if now - started >= 20 or now - last >= 5:
+                raise TimeoutError
+
+        if not metadata:
+            return Reply(200, chunks=stream(), content_type=reply.content_type)
+        if reply.content_type.split(";")[0].strip().lower() != "application/json":
+            raise InvalidMedia
+        raw = bytearray()
+        for chunk in stream():
+            if len(raw) + len(chunk) > 16384:
+                raise InvalidMedia
+            raw.extend(chunk)
+        fields = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_fields)
+        if not isinstance(fields.get("file_size"), str):
+            raise InvalidMedia
+        return Reply(200, metadata=fields)
 
 
 class RetryLater(Exception):
@@ -76,7 +140,7 @@ def _status(reply):
 class CloudMediaFixture:
     """Bind one trusted, already accepted inbox record to a worker fetch callback."""
     def __init__(self, record, *, account, phone, version, transport, clock=monotonic):
-        if (type(transport) is not ScriptedTransport or record.kind not in _TYPES
+        if (type(transport) not in (ScriptedTransport, ScriptedHTTP) or record.kind not in _TYPES
                 or (record.account_id, record.phone_number_id) != (account, phone)
                 or not all(isinstance(v, str) and _ID.fullmatch(v)
                            for v in (account, phone, record.sender_id, record.media_id))
