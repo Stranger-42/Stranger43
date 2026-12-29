@@ -8,6 +8,7 @@ from base64 import b64decode
 from staging_smoke import PNG, require, review_fixture
 
 from local_webhook_flow import SCOPE
+from whatsapp_image import InvalidImage, validate_image
 from whatsapp_audio import FixtureSpeech, transcribe_fixture
 from whatsapp_media import Download, Source, _read
 
@@ -47,6 +48,8 @@ class SyntheticWorker:
                 item = self.fetch(source)
                 data = _read(source, job["kind"], item)
                 digest, mime = item.digest, item.mime.split(";")[0]
+                if job["kind"] == "image":
+                    validate_image(data, mime)
                 transcript = None
                 if job["kind"] == "audio" and not job["transcribed"]:
                     transcript = transcribe_fixture(data, mime, self.transcribe)
@@ -58,6 +61,8 @@ class SyntheticWorker:
                 data = self.read(path)
             require(data is not None, "Missing object")
             _read(source, job["kind"], Download(source, mime, len(data), digest, (data,)))
+            if job["kind"] == "image":
+                validate_image(data, mime)
             return step(self.api, mid, "complete", p_lease=lease, p_digest=digest)["status"]
         except Exception:
             return step(self.api, mid, "fail", p_lease=lease)["status"]
@@ -128,7 +133,7 @@ def exercise_media(anon, server, sessions, item, container, received, media):
             require(code >= 400, "Invalid state transition accepted")
         step(server, failed, "fail", p_lease=job["lease"])
     require(step(server, failed, "claim")["status"] == "failed", "Attempt limit bypassed")
-    print("PASS: private media REST, Storage, lease, retry ceiling and restart reconciliation", flush=True)
+    print("PASS: decoded private PNG before upload and recovery, private media REST, Storage, lease, retry ceiling and restart reconciliation", flush=True)
 
     def fixture_sql(sql):
         require(container.startswith("supabase_db_aqaba-ci-"), "Isolated stack required")

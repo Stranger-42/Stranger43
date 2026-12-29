@@ -8,6 +8,7 @@ from hashlib import sha256
 from threading import Lock
 from typing import Callable, Iterable
 
+from whatsapp_image import InvalidImage, validate_image
 from whatsapp_audio import FixtureSpeech, InvalidAudio, MAX_INPUT, transcribe_fixture
 from whatsapp_inbox import SAFE_ID, InboxMessage
 
@@ -92,13 +93,15 @@ class OfflineWorker:
             try:
                 item = self._fetch(source)
                 data = _read(source, msg.kind, item)
+                if msg.kind == "image":
+                    validate_image(data, item.mime)
                 transcript = ""
                 if msg.needs_transcription:
                     transcript = transcribe_fixture(data, item.mime, self._transcribe)
                     if not isinstance(transcript, str) or not transcript.strip() or len(transcript) > 4096:
                         return "retry"
                 self._saved[source] = (msg.kind, PrivateMedia(item.mime, data, transcript))
-            except (InvalidMedia, InvalidAudio):
+            except (InvalidMedia, InvalidAudio, InvalidImage):
                 return "rejected"
             except Exception:
                 # Never expose provider exception text, identifiers or payloads.
