@@ -343,6 +343,8 @@ def publication_panel(sb, properties):
             share=public_share_text(p,secret("PUBLIC_APP_URL"))
             if share and job["channel"]=="whatsapp_groups":
                 st.link_button("فتح المشاركة يدوياً",whatsapp_share_url(share),use_container_width=True)
+            elif share and job["channel"]=="facebook":
+                st.code(share,language=None)
 
 
 def admin_page(sb):

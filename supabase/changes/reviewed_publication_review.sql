@@ -158,8 +158,8 @@ create table public.publication_jobs (
   updated_at timestamptz not null default now(),
   primary key(property_id,channel),
   check(state='cancelled' or (channel='website' and state='published')
-     or (channel='whatsapp_groups' and state='manual_share')
-     or (channel in ('facebook','whatsapp_customers') and state='blocked'))
+     or (channel in ('facebook','whatsapp_groups') and state='manual_share')
+     or (channel='whatsapp_customers' and state='blocked'))
 );
 alter table public.publication_jobs enable row level security;
 revoke all on public.publication_jobs from public, anon, authenticated, service_role;
@@ -219,7 +219,7 @@ begin
       on conflict(property_id) do update set generation=g.generation+1 returning generation into next_generation;
     insert into public.publication_jobs (property_id,channel,state,approved_by,approval_generation)
       values(new.id,'website','published',auth.uid(),next_generation),
-            (new.id,'facebook','blocked',auth.uid(),next_generation),
+            (new.id,'facebook','manual_share',auth.uid(),next_generation),
             (new.id,'whatsapp_groups','manual_share',auth.uid(),next_generation),
             (new.id,'whatsapp_customers','blocked',auth.uid(),next_generation)
       on conflict (property_id,channel) do update set

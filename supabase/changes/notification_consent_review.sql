@@ -142,4 +142,87 @@ revoke all on function public.record_notice_opt_in(uuid,text,text,uuid,boolean),
 grant execute on function public.record_notice_opt_in(uuid,text,text,uuid,boolean),
   public.withdraw_notice_opt_in(uuid) to authenticated;
 grant execute on function public.check_notice_delivery(uuid,integer,uuid,boolean) to service_role;
+
+-- CI-only simulation journal. Not exposed through PostgREST or granted to workers.
+create table private.notice_simulations (
+  attempt_id uuid primary key default gen_random_uuid(),
+  property_id uuid not null,
+  approval_generation integer not null,
+  channel text not null check(channel='whatsapp_customers'),
+  destination_id uuid not null,
+  ordinal integer not null check(ordinal between 1 and 3),
+  state text not null check(state in ('prepared','unknown','known_failure','simulated_success','cancelled')),
+  simulated_receipt uuid unique,
+  prepared_at timestamptz not null default clock_timestamp(),
+  updated_at timestamptz not null default clock_timestamp(),
+  unique(property_id,approval_generation,channel,destination_id,ordinal),
+  foreign key(property_id,approval_generation,channel,destination_id)
+    references private.notice_deliveries(property_id,approval_generation,channel,destination_id),
+  check((state='simulated_success')=(simulated_receipt is not null))
+);
+create unique index one_unresolved_simulation on private.notice_simulations
+  (property_id,approval_generation,channel,destination_id) where state<>'known_failure';
+alter table private.notice_simulations enable row level security;
+revoke all on private.notice_simulations from public,anon,authenticated,service_role;
+
+create function private.stop_notice_simulation() returns trigger
+language plpgsql set search_path='' as $$
+begin
+  -- An attempt already started may have succeeded. Never rewrite it as unsent.
+  update private.notice_simulations set state='cancelled',updated_at=clock_timestamp()
+    where property_id=new.property_id and approval_generation=new.approval_generation
+      and channel=new.channel and destination_id=new.destination_id and state='prepared';
+  return null;
+end $$;
+revoke all on function private.stop_notice_simulation() from public,anon,authenticated,service_role;
+create trigger stop_notice_simulation after update of state on private.notice_deliveries
+  for each row when (new.state='cancelled') execute function private.stop_notice_simulation();
+
+create function private.simulate_notice(p_property uuid,p_generation integer,p_destination uuid,
+    p_action text,p_attempt uuid default null,p_receipt uuid default null)
+returns jsonb language plpgsql security invoker set search_path='' as $$
+declare
+  prior private.notice_simulations%rowtype;
+  eligible boolean;
+begin
+  -- The existing barrier locks property then destination. Do not hold locks
+  -- during provider simulation. Resolving an unknown is strictly readback.
+  eligible:=public.check_notice_delivery(p_property,p_generation,p_destination,false)='blocked';
+  perform 1 from private.notice_deliveries where property_id=p_property
+    and approval_generation=p_generation and destination_id=p_destination
+    and channel='whatsapp_customers' for update;
+  if not found then return '{"state":"ineligible"}'; end if;
+  select * into prior from private.notice_simulations where property_id=p_property
+    and approval_generation=p_generation and destination_id=p_destination
+    and channel='whatsapp_customers' order by ordinal desc limit 1 for update;
+  if p_action='inspect' then
+    return jsonb_build_object('state',coalesce(prior.state,'none'),'attempt',prior.attempt_id,
+                              'ordinal',prior.ordinal,'receipt',prior.simulated_receipt);
+  end if;
+  if p_action in ('prepare','start') and not eligible then return '{"state":"ineligible"}'; end if;
+  if p_action='prepare' then
+    if prior.attempt_id is not null and (prior.state<>'known_failure' or prior.ordinal>=3
+       or prior.attempt_id is distinct from p_attempt) then return '{"state":"refused"}'; end if;
+    if prior.attempt_id is null and p_attempt is not null then return '{"state":"refused"}'; end if;
+    insert into private.notice_simulations(property_id,approval_generation,channel,destination_id,ordinal,state)
+      values(p_property,p_generation,'whatsapp_customers',p_destination,coalesce(prior.ordinal,0)+1,'prepared')
+      returning * into prior;
+  elsif p_attempt is null or prior.attempt_id is distinct from p_attempt then
+    return '{"state":"refused"}';
+  elsif p_action='start' and prior.state='prepared' then
+    -- Persist uncertainty BEFORE the fake call. Only this transition wins.
+    update private.notice_simulations set state='unknown',updated_at=clock_timestamp()
+      where attempt_id=p_attempt;
+    return '{"state":"started"}';
+  elsif prior.state='unknown' and ((p_action='simulated_success' and p_receipt is not null)
+      or (p_action='known_failure' and p_receipt is null)) then
+    update private.notice_simulations set state=p_action,simulated_receipt=p_receipt,updated_at=clock_timestamp()
+      where attempt_id=p_attempt returning * into prior;
+  else
+    return '{"state":"refused"}';
+  end if;
+  return jsonb_build_object('state',prior.state,'attempt',prior.attempt_id,'ordinal',prior.ordinal);
+end $$;
+revoke all on function private.simulate_notice(uuid,integer,uuid,text,uuid,uuid)
+  from public,anon,authenticated,service_role;
 commit;

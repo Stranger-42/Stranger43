@@ -9,6 +9,7 @@ on:
       - 'scripts/local_supabase_smoke.py'
       - 'scripts/local_review_flow.py'
       - 'scripts/local_notice_flow.py'
+      - 'scripts/notice_simulator.py'
       - 'supabase/changes/notification_consent_review.sql'
       - 'scripts/local_media_flow.py'
       - 'supabase/changes/whatsapp_media_review.sql'

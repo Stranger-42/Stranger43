@@ -76,7 +76,8 @@ def exercise_notices(anon, server, sessions, accounts, container):
             "Destination uniqueness failed")
     code, jobs = manager.rest("GET","publication_jobs",{"property_id":"eq."+pid,"select":"*"})
     require(code==200 and len(jobs)==4 and all(j["state"]=="blocked" for j in jobs
-            if j["channel"] in ("facebook","whatsapp_customers")) and
+            if j["channel"]=="whatsapp_customers") and
+            all(j["state"]=="manual_share" for j in jobs if j["channel"] in ("facebook","whatsapp_groups")) and
             not any(x in str(jobs) for x in (dest,other,subject,proof,"0000000000","destination_id","permission_id")),
             "Publication metadata leaked or channel enabled")
     require(revoke(user)==(200,True) and revoke(user)==(200,True), "Self withdrawal failed")
@@ -99,3 +100,90 @@ def exercise_notices(anon, server, sessions, accounts, container):
             "Delivery history or cancellation lost")
     print("PASS: explicit private opt-in, role isolation, self and manager withdrawal, no replay", flush=True)
     print("PASS: concurrent per-destination deduplication, blocked dispatch and generation cancellation", flush=True)
+
+    # Separate synthetic listing. Calls to the private test function go only
+    # through the disposable local Postgres Unix socket, never a public RPC.
+    import json
+    from notice_simulator import FakeProvider, Simulation
+    provider = FakeProvider()
+    pid = str(uuid4())
+    require(register(manager,p_proof=str(uuid4()))==(200,dest), "Fresh fixture opt-in")
+    require(anon.rest("POST","properties",body={**listing,"id":pid},prefer="return=minimal")[0] in (200,201,204),
+            "Simulation listing failed")
+
+    def journal(generation, destination):
+        def step(action, attempt=None, receipt=None):
+            require(action in ("inspect","prepare","start","known_failure","simulated_success"), "Bad action")
+            def arg(value):
+                return "null" if value is None else f"'{UUID(value)}'"
+            sql = (f"select private.simulate_notice({arg(pid)},{int(generation)},{arg(destination)},"
+                   f"'{action}',{arg(attempt)},{arg(receipt)})")
+            result = subprocess.check_output(["docker","exec",container,"psql","-X","-U","postgres",
+                "-d","postgres","-v","ON_ERROR_STOP=1","-Atc",sql], text=True)
+            return json.loads(result)
+        return step
+
+    def stage(generation):
+        change("approved")
+        require(check(generation)==check(generation,other)==(200,"blocked"), "Missing blocked delivery")
+        return journal(generation,dest), journal(generation,other)
+
+    a,b = stage(1)
+    for api in (anon,user,inactive,manager,server):
+        require(api.rest("GET","notice_simulations",{"select":"*"})[0] in (401,403,404), "Private attempt leaked")
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        claims = list(pool.map(lambda _: a("prepare"),range(2)))
+    require(sorted(x["state"] for x in claims)==["prepared","refused"], "Concurrent preparation")
+    first = next(x["attempt"] for x in claims if x["state"]=="prepared")
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        outcomes = list(pool.map(lambda _: Simulation(a,provider).run(first,"accepted"),range(2)))
+    require(sorted(outcomes)==["refused","simulated_success"] and provider.calls==[first], "Duplicate start")
+    prior = None
+    for index in range(1,4):
+        job = b("prepare",prior)
+        require(job["ordinal"]==index, "Wrong attempt number")
+        prior = job["attempt"]
+        require(Simulation(b,provider).run(prior,"known_failure")=="known_failure","Known failure lost")
+    require(b("prepare",prior)["state"]=="refused" and a("inspect")["state"]=="simulated_success",
+            "Partial failure or retry ceiling")
+    require(check(1,stage=False)==check(1,other,False)==(200,"blocked"), "Real queue modified")
+    print("PASS: private simulated partial failure, concurrent single start, retry cap and blocked channel",flush=True)
+
+    change("pending")
+    a,b = stage(2)
+    lost = a("prepare")["attempt"]
+    require(Simulation(a,provider).run(lost,"lost_ack")=="unknown", "Lost acknowledgement")
+    require(a("prepare",lost)["state"]=="refused" and Simulation(a,provider).run(lost,"accepted")=="refused",
+            "Unknown retried")
+    require(Simulation(a,provider).recover()=="simulated_success" and provider.calls.count(lost)==1
+            and a("inspect")["receipt"]==provider.lookup(lost), "Receipt recovery failed")
+    uncertain = b("prepare")["attempt"]
+    require(Simulation(b,provider).run(uncertain,"timeout")=="unknown" and
+            Simulation(b,provider).recover()=="unknown" and b("prepare",uncertain)["state"]=="refused",
+            "Missing receipt caused retry")
+    print("PASS: restart and lookup-only recovery after lost acknowledgement, unresolved stays unknown",flush=True)
+
+    change("pending")
+    a,b = stage(3)
+    prepared = a("prepare")["attempt"]
+    require(revoke(user)==(200,True), "Self withdrawal")
+    require(a("inspect")["state"]=="cancelled" and a("prepare")["state"]=="ineligible"
+            and Simulation(a,provider).run(prepared,"accepted")=="ineligible", "Consent bypass")
+    waiting = b("prepare")["attempt"]
+    change("pending")
+    require(b("inspect")["state"]=="cancelled" and b("prepare")["state"]=="ineligible"
+            and Simulation(b,provider).run(waiting,"accepted")=="ineligible", "Approval bypass")
+    require(prepared not in provider.calls and waiting not in provider.calls, "Cancelled attempt invoked")
+    require(register(manager,p_proof=str(uuid4()))==(200,dest), "New permission failed")
+    c,d = stage(4)
+    require(a("prepare")["state"]==b("prepare")["state"]=="ineligible", "Old generation reused")
+    for step, withdraw in ((c,lambda: revoke(manager)),(d,lambda: change("pending"))):
+        attempt = step("prepare")["attempt"]
+        require(Simulation(step,provider).run(attempt,"lost_ack")=="unknown", "In-flight fixture")
+        withdraw()
+        require(step("prepare")["state"]=="ineligible" and step("inspect")["state"]=="unknown",
+                "Withdrawal erased uncertainty")
+        require(Simulation(step,provider).recover()=="simulated_success" and provider.calls.count(attempt)==1,
+                "Receipt reconciliation caused replay")
+    require(count("notice_deliveries","state='blocked'")==0,"Cancellation changed by reconciliation")
+    print("PASS: withdrawals before claim, after preparation and in-flight, generation fencing",flush=True)
