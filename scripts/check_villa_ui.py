@@ -35,18 +35,18 @@ query.eq.return_value=query
 query.lte.return_value=query
 query.limit().execute().data=items
 query.execute().data=[]
-sb.table().select().eq().order().execute().data=[]
+sb.table().select().eq().order().limit(1).execute().data=[]
 public_page(sb)
 """)
 app.selectbox[0].select("فيلا").run()
-assert len(app.subheader)==2 and not app.exception
+assert len(app.button)==2 and not app.exception
 for operation in ("بيع", "إيجار"):
     app.selectbox[2].select(operation).run()
-    assert not app.exception and [s.value for s in app.subheader]==["فيلا "+operation]
+    assert not app.exception and len(app.button)==1 and app.button[0].label.startswith("فيلا "+operation)
     assert not any("/ شهر" in m.value for m in app.markdown)
     if operation=="بيع":
         app.number_input[0].set_value(1000).run()
-        assert not app.subheader
+        assert not app.button
     else:
         assert app.number_input[0].value==0
 

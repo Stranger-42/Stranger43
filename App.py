@@ -21,6 +21,17 @@ html,body,[class*="css"]{font-family:'Cairo',sans-serif;direction:rtl}
 .hero h1{color:#f3d27a;margin:0 0 6px}.hero p{margin:0}.section{color:#0b2239;font-size:21px;font-weight:800;margin:12px 0}
 div.stButton>button,div[data-testid="stFormSubmitButton"]>button{background:#0b2239;color:#f3d27a;border:1px solid #d4af37;border-radius:9px;font-weight:700;min-height:40px}
 div[data-testid="stForm"]{background:white;border:1px solid #e5dcc4;border-radius:12px;padding:14px}
+[class*="st-key-results_"] [data-testid="stHorizontalBlock"]{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;direction:rtl}
+[class*="st-key-results_"] [data-testid="stColumn"]{width:100%!important;min-width:0!important}
+[class*="st-key-results_"] button{width:100%;padding:5px 2px;min-height:48px}
+[class*="st-key-results_"] button p{font:700 14px/1.6 Cairo,sans-serif;overflow-wrap:anywhere}
+[class*="st-key-results_"] img{height:90px;object-fit:cover;border-radius:8px}
+@media(max-width:480px){
+.stMain .block-container{padding:4rem 12px}
+.stMain [role=tablist]{flex-wrap:wrap;height:auto;gap:8px}
+.stMain [role=tab]{min-height:44px}
+.stMain div.stButton>button{min-height:44px}
+}
 </style>
 """, unsafe_allow_html=True)
 
@@ -144,13 +155,17 @@ def public_page(sb):
         if st.button("عرض جميع العقارات", key="clear_listing_link"):
             st.query_params.pop("listing", None)
             st.rerun()
-    c1,c2,c3=st.columns(3)
-    with c1: q=st.text_input("بحث بالكلمات")
-    with c2: typ=st.selectbox("نوع العقار",["الكل"]+list(PT))
-    with c3: area=st.selectbox("المنطقة",["كل العقبة"]+AREAS)
-    c4,c5=st.columns(2)
-    with c4: trans=st.selectbox("العملية",["الكل"]+list(TT))
-    with c5: max_price=st.number_input("أعلى مبلغ بالدينار (0 = دون حد)",min_value=0,value=0,step=100, disabled=trans=="الكل",key=f"price_{trans}")
+    if raw_listing:
+        typ = trans = "الكل"
+        area, q, max_price = "كل العقبة", "", 0
+    else:
+        c1,c2,c3=st.columns(3)
+        with c1: q=st.text_input("بحث بالكلمات")
+        with c2: typ=st.selectbox("نوع العقار",["الكل"]+list(PT))
+        with c3: area=st.selectbox("المنطقة",["كل العقبة"]+AREAS)
+        c4,c5=st.columns(2)
+        with c4: trans=st.selectbox("العملية",["الكل"]+list(TT))
+        with c5: max_price=st.number_input("أعلى مبلغ بالدينار (0 = دون حد)",min_value=0,value=0,step=100, disabled=trans=="الكل",key=f"price_{trans}")
     try:
         query = sb.table("published_properties").select("*").order("published_at",desc=True)
         if raw_listing:
@@ -167,11 +182,29 @@ def public_page(sb):
         st.info("هذا العقار غير متاح للعامة حالياً.")
     rows=[p for p in rows if (typ=="الكل" or p["property_type"]==PT[typ]) and (trans=="الكل" or p["transaction_type"]==TT[trans]) and (area=="كل العقبة" or p.get("neighborhood")==area) and (not max_price or float(p["price_jod"])<=max_price) and (not q.strip() or q.strip().lower() in (str(p.get("title",""))+str(p.get("description",""))+str(p.get("neighborhood",""))).lower())]
     st.caption(f"عدد النتائج: {len(rows)}")
+    if not raw_listing:
+        for offset in range(0, len(rows), 3):
+            with st.container(key=f"results_{offset}"):
+                columns = st.columns(3)
+                for col, item in zip(columns, rows[offset:offset+3]):
+                    with col:
+                        cover = sb.table("published_property_images").select("object_path").eq("property_id",item["id"]).order("sort_order").limit(1).execute().data or []
+                        if cover:
+                            url = signed_image(sb,"property-images",cover[0]["object_path"])
+                            if url: st.image(url, width="stretch")
+                        kind = PT_AR.get(item["property_type"],"عقار")
+                        operation = TT_AR.get(item["transaction_type"],"")
+                        price = money(item.get("price_jod")).split(" (")[0]
+                        label = f"{kind} {operation}  \n{item.get('neighborhood') or 'العقبة'}  \n{price}  \nالتفاصيل"
+                        if st.button(label, key=f"details_{item['id']}", width="stretch"):
+                            st.query_params["listing"] = item["id"]
+                            st.rerun()
+        return
     for p in rows:
         with st.container(border=True):
             imgs=sb.table("published_property_images").select("object_path").eq("property_id",p["id"]).order("sort_order").execute().data or []
-            if imgs:
-                url=signed_image(sb,"property-images",imgs[0]["object_path"])
+            for image in imgs:
+                url=signed_image(sb,"property-images",image["object_path"])
                 if url: st.image(url,use_container_width=True)
             st.subheader(p["title"])
             st.write(f"{PT_AR.get(p['property_type'],'عقار')} {TT_AR.get(p['transaction_type'],'')} · {p.get('neighborhood') or 'العقبة'}")
