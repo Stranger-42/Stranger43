@@ -16,10 +16,11 @@ grant select (source_digest,wa_message_id), insert
   (wa_message_id,sender_phone,message_text,media_metadata,raw_payload,processing_status,
    source_account_id,source_phone_number_id,source_timestamp,source_kind,source_media_id,source_digest)
   on public.whatsapp_messages to ci_wa_owner;
+-- Fixed synthetic webhook fixture. Neither role owns the table or policy.
 create policy ci_insert on public.whatsapp_messages for insert to ci_wa_owner
-  with check (source_kind='text');
+  with check (source_kind='text' and source_account_id='123456' and source_phone_number_id='987654');
 create policy ci_digest on public.whatsapp_messages for select to ci_wa_owner
-  using (source_kind='text');
+  using (source_kind='text' and source_account_id='123456' and source_phone_number_id='987654');
 
 -- Keep the actual trigger and RPC, substitute the effective definer identity only.
 do $$declare src text;

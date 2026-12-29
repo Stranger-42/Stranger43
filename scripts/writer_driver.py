@@ -53,6 +53,33 @@ def check_driver(data, password, read, tls):
         sessions.append(db)
         return db
 
+    # Bypass webhook validation deliberately. Exercise the actual database boundary.
+    from psycopg.types.json import Jsonb
+    good = dict(account_id="123456", phone_number_id="987654", message_id="scope.good",
+                sender_id="fixture", kind="text", timestamp=1, text="fixture", media_id="")
+    for change in (dict(account_id="1"), dict(phone_number_id="2"),
+                   dict(kind="image", media_id="fixture")):
+        bad = dict(good, message_id="scope.bad", **change)
+        for records in ([bad], [good, bad]):
+            with connect() as db:
+                try:
+                    db.execute("select ci_intake.store_whatsapp_intake(%s)", (Jsonb(records),))
+                except psycopg.errors.InsufficientPrivilege as exc:
+                    if "row-level security" not in str(exc):
+                        raise AssertionError("Expected policy denial") from None
+                    db.rollback()
+                else:
+                    raise AssertionError("Unapproved scope accepted")
+            assert read("select count(*) from public.whatsapp_messages where wa_message_id like 'scope.%';") == "0"
+    with connect() as db:
+        try:
+            db.execute("alter policy ci_insert on public.whatsapp_messages with check (true)")
+        except psycopg.errors.InsufficientPrivilege:
+            db.rollback()
+        else:
+            raise AssertionError("Writer controls scope")
+    print("PASS: RPC account, phone and media denied individually and in mixed batches, no partial rows or policy edits")
+    sessions.clear()
     store = isolated_text_store(connect=connect)
     for batch, expected in [
         ([message()], 200), ([message()], 200),

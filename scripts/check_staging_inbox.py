@@ -73,6 +73,12 @@ set local aqaba.writer_proof='disposable';
 create table private.ci_unrelated (payload text);
 revoke all on private.ci_unrelated from public;
 @WRITER@
+set local role ci_wa_owner;
+do $$begin
+  if exists(select wa_message_id from public.whatsapp_messages where wa_message_id='fixture')
+  then raise exception 'Other source visible'; end if;
+end$$;
+reset role;
 set local role ci_wa_writer;
 do $$declare q text; msg jsonb := $batch$@BATCH@$batch$;
 begin
@@ -110,7 +116,10 @@ do $$begin
 end$$;
 rollback;
 """
-batch = rpc.split("'")[1].replace("fixture", "writer-proof")
+# Preserve the foreign source fixture for the RLS read test.
+allowed_rpc = rpc.replace('"account_id":"1"', '"account_id":"123456"').replace(
+    '"phone_number_id":"2"', '"phone_number_id":"987654"')
+batch = allowed_rpc.split("'")[1].replace("fixture", "writer-proof")
 writer = (Path(__file__).resolve().parents[1] / "supabase/staging/writer.sql.in").read_text()
 run(proof.replace("@WRITER@", writer.replace("@TARGET@", "inet_client_addr() is null")).replace("@BATCH@", batch))
 assert run(export) == snapshot
@@ -129,4 +138,4 @@ with tempfile.TemporaryDirectory() as driver:
                     "--index-url", "https://pypi.org/simple", "--only-binary=:all:",
                     "--no-deps", "--target", driver, "--require-hashes", "-r", str(pin)], check=True)
     sys.path.insert(0, driver)
-    exercise(bins[-1].parent, package(), writer, rpc, tls=True)
+    exercise(bins[-1].parent, package(), writer, allowed_rpc, tls=True)
