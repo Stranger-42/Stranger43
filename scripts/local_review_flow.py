@@ -122,10 +122,12 @@ def exercise_review(anon, server, sessions, message_id):
     require_states(expected,3)
     rev=revision()
     require(decision(manager,**{**save,"p_version":2,"p_amount":987654})==(200,True),"Private edit failed")
-    for api in (anon,sessions["ordinary"],sessions["inactive"]):
-        row=get(api,"published_properties")[0]
-        require(row["disclosed_value_jod"]==876543 and "987654" not in str(row)
-                and save["p_notes"] not in str(row),"Snapshot leak")
+    # The public read policy targets anon only. Authenticated non-managers see no row.
+    for api in (sessions["ordinary"],sessions["inactive"]):
+        require(get(api,"published_properties")==[], "Authenticated non-manager saw a listing")
+    row=get(anon,"published_properties")[0]
+    require(row["disclosed_value_jod"]==876543 and "987654" not in str(row)
+            and save["p_notes"] not in str(row),"Snapshot leak")
     require(set_status("pending") in (200,204),"Second withdrawal failed")
     rev=revision()
     require(decision(manager)[1]["snapshot"] is None,"Disclosure retained")
