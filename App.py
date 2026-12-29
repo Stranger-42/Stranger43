@@ -1,6 +1,5 @@
 import os
 import uuid
-from datetime import datetime, timezone
 from pathlib import Path
 
 import streamlit as st
@@ -348,7 +347,22 @@ def publication_panel(sb, properties):
                 st.code(share,language=None)
 
 
+def remember_review(listing, revision):
+    st.session_state["approval_request"] = (listing, revision)
+
+
 def admin_page(sb):
+    request = st.session_state.pop("approval_request", None)
+    if request:
+        try:
+            result = sb.rpc("approve_reviewed_property", {
+                "p_listing": request[0], "p_expected": request[1]}).execute()
+            if result.data is True:
+                st.success("تم اعتماد الإعلان للموقع.")
+            else:
+                st.warning("تغيّرت نسخة الإعلان أو حالته. راجع البيانات والصور من جديد قبل الاعتماد.")
+        except Exception:
+            st.error("تعذّر تأكيد الاعتماد. حدّث الصفحة وتحقق من حالة الإعلان وصلاحياتك.")
     st.markdown('<div class="section">لوحة الإدارة</div>',unsafe_allow_html=True)
     try:
         props=sb.table("properties").select("*").order("submitted_at",desc=True).limit(300).execute().data or []
@@ -382,19 +396,19 @@ def admin_page(sb):
                 st.write(f"{PT_AR.get(p['property_type'])} / {TT_AR.get(p['transaction_type'])} · {p.get('neighborhood')} · {money(p.get('price_jod'),p['transaction_type']=='rent')}")
                 st.write(p.get("description") or "")
                 imgs=sb.table("property_images").select("object_path").eq("property_id",p["id"]).execute().data or []
+                images_ready = True
                 for im in imgs:
                     url=signed_image(sb,"property-images",im["object_path"],120)
                     if url: st.image(url,width=240)
+                    else:
+                        images_ready = False
+                        st.warning("تعذّر تحميل الصورة للمراجعة.")
                 note=st.text_input("ملاحظة الرفض",key=f"note_{p['id']}")
                 c1,c2=st.columns(2)
                 with c1:
-                    if st.button("موافقة ونشر",key=f"ok_{p['id']}_{p['updated_at']}",use_container_width=True):
-                        now=datetime.now(timezone.utc).isoformat()
-                        try:
-                            result=sb.table("properties").update({"status":"approved","approved_at":now,"published_at":now,"admin_notes":None}).eq("id",p["id"]).eq("status","pending").eq("updated_at",p["updated_at"]).execute()
-                            if not result.data: st.warning("لم تتغير حالة الإعلان؛ حدّث الصفحة."); continue
-                            st.success("تم اعتماد الإعلان للموقع."); st.rerun()
-                        except Exception as e: st.error(f"تعذر النشر: {e}")
+                    st.button("موافقة ونشر", key=f"ok_{p['id']}_{p['updated_at']}",
+                              on_click=remember_review, args=(p["id"], p["updated_at"]),
+                              disabled=not images_ready, use_container_width=True)
                 with c2:
                     if st.button("رفض الإعلان",key=f"no_{p['id']}",use_container_width=True):
                         try:

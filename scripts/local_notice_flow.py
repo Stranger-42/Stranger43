@@ -3,7 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 import subprocess
 from uuid import UUID, uuid4
 
-from staging_smoke import API, require
+from staging_smoke import API, require, review_fixture
 
 
 def exercise_notices(anon, server, sessions, accounts, container):
@@ -29,6 +29,8 @@ def exercise_notices(anon, server, sessions, accounts, container):
         return int(output.strip())
 
     def change(state):
+        if state == "approved":
+            return review_fixture(manager, pid)
         status, _ = manager.rest("PATCH","properties",{"id":"eq."+pid},{"status":state},prefer="return=minimal")
         require(status in (200,204), f"Listing transition failed ({status})")
 

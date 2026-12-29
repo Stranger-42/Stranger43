@@ -5,7 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 import subprocess
 from base64 import b64decode
 
-from staging_smoke import PNG, require
+from staging_smoke import PNG, require, review_fixture
 
 from whatsapp_media import Download, Source, _read
 
@@ -276,9 +276,7 @@ def exercise_media(anon, server, sessions, item, container):
     code, pending = manager.rest("GET", "properties", query)
     require(code == 200 and pending[0]["status"] == "pending", "Draft not pending")
     require(anon.rest("GET", "published_properties", query) == (200, []), "Premature publication")
-    code, _ = manager.rest("PATCH", "properties", {"id": "eq." + pid, "status": "eq.pending"},
-                           {"status": "approved"}, prefer="return=minimal")
-    require(code in (200, 204), "Manager approval failed")
+    review_fixture(manager, pid)
     code, public = anon.rest("GET", "published_properties", query)
     require(code == 200 and len(public) == 1 and public[0]["description"] == "وصف معتمد"
             and public[0]["status"] == "approved" and not any(marker in str(public) for marker in
@@ -341,10 +339,9 @@ def exercise_media(anon, server, sessions, item, container):
             require(code in (401,403) or (code==200 and result==[]), "Villa private record exposed")
     require(not villas("rent") and not villas("sale"), "Villa approval bypass")
     for ident, kind, price in ((sale,"sale",180000),(rental,"rent",750)):
-        code, _ = manager.rest("PATCH","properties",{"id":"eq."+ident,"status":"eq.pending"},
-                               {"status":"approved"}, prefer="return=minimal")
+        review_fixture(manager, ident)
         rows = villas(kind)
-        require(code in (200,204) and len(rows)==1 and rows[0]["id"]==ident and rows[0]["price_jod"]==price
+        require(len(rows)==1 and rows[0]["id"]==ident and rows[0]["price_jod"]==price
                 and not any(k in str(rows) for k in ("owner_contact", "address_private", "مالك خاص",
                                                      "عنوان خاص", "0000000006", "0000000003", *villa_ids)),
                 "Villa filtering or privacy failed")

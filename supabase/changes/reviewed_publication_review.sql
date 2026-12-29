@@ -174,6 +174,37 @@ create table private.approval_generations (
 alter table private.approval_generations enable row level security;
 revoke all on private.approval_generations from public,anon,authenticated,service_role;
 
+-- Only the locked RPC can create this one-use authorization. No session flag.
+create table private.review_authorizations (
+  listing uuid primary key, reviewer uuid not null, revision timestamptz not null
+);
+alter table private.review_authorizations enable row level security;
+revoke all on private.review_authorizations from public,anon,authenticated,service_role;
+
+create function public.approve_reviewed_property(p_listing uuid,p_expected timestamptz)
+returns boolean language plpgsql security definer set search_path='' as $$
+declare reviewer uuid := auth.uid();
+begin
+  if reviewer is null or not exists (
+    select 1 from public.admin_users where user_id=reviewer and active for share
+  ) or private.is_admin() is not true then
+    raise exception 'Active manager required' using errcode='42501';
+  end if;
+  perform 1 from public.properties where id=p_listing and status='pending'
+    and updated_at=p_expected for update;
+  if not found then return false; end if;
+  insert into private.review_authorizations values(p_listing,reviewer,p_expected);
+  update public.properties set status='approved',admin_notes=null where id=p_listing;
+  if not found or exists(select 1 from private.review_authorizations where listing=p_listing) then
+    raise exception 'Incomplete review';
+  end if;
+  return true;
+end $$;
+revoke all on function public.approve_reviewed_property(uuid,timestamptz)
+  from public,anon,authenticated,service_role;
+grant execute on function public.approve_reviewed_property(uuid,timestamptz) to authenticated;
+
+
 -- Trigger-owned queue writes are atomic with approval. This private definer is
 -- not an RPC: it is callable only by the trigger, explicitly checks caller
 -- identity and active manager authorization, and never executes outbound I/O.
@@ -186,6 +217,7 @@ declare
   next_generation bigint;
 begin
   if tg_op='INSERT' then
+    new.updated_at:=clock_timestamp();
     if new.status='approved' then
       raise exception 'Create a pending listing first' using errcode='42501';
     end if;
@@ -207,11 +239,16 @@ begin
       new.updated_at:=old.updated_at;
     end if;
   end if;
-  if new.status='pending' then new.updated_at:=greatest(clock_timestamp(),old.updated_at+interval '1 microsecond'); end if;
+  if new.status<>'approved' or old.status<>'approved' then new.updated_at:=greatest(clock_timestamp(),old.updated_at+interval '1 microsecond'); end if;
   if old.status is not distinct from new.status then return new; end if;
   if new.status='approved' then
     if old.status <> 'pending' or auth.uid() is null or not private.is_admin() then
       raise exception 'Active manager must approve a pending listing' using errcode='42501';
+    end if;
+    delete from private.review_authorizations
+      where listing=old.id and reviewer=auth.uid() and revision=old.updated_at;
+    if not found then
+      raise exception 'Reviewed revision required' using errcode='42501';
     end if;
     new.approved_at:=pg_catalog.now();
     new.published_at:=new.approved_at;

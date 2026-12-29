@@ -1,7 +1,7 @@
 """Isolated PostgREST assertions for the reviewed inbox and publication jobs."""
 from concurrent.futures import ThreadPoolExecutor
 import uuid
-from staging_smoke import API, require
+from staging_smoke import API, require, approve, review_fixture
 
 
 def exercise_review(anon, server, sessions, message_id):
@@ -63,7 +63,19 @@ def exercise_review(anon, server, sessions, message_id):
         status,_=api.rest("PATCH","properties",{"id":"eq."+pid},{"status":"approved"},prefer="return=minimal")
         require(status in (200,204,400,401,403),f"Unexpected approval attempt {status}")
     require(jobs()==[] and get(anon,"published_properties")==[],"Unauthorized approval generated jobs")
-    require(set_status("approved") in (200,204),"Manager approval failed")
+    version=get(manager,"properties","updated_at")[0]["updated_at"]
+    for api in (anon,sessions["ordinary"],sessions["inactive"],server):
+        require(approve(api,pid,version)[0] in (401,403,404),"Unauthorized review RPC")
+    require(set_status("approved")==403,"Direct manager approval")
+    require(manager.rest("PATCH","properties",{"id":"eq."+pid},{"admin_notes":"private"},
+                         prefer="return=minimal")[0] in (200,204),"Private edit failed")
+    require(approve(manager,pid,version)==(200,False) and not jobs(),"Stale field revision")
+    version=get(manager,"properties","updated_at")[0]["updated_at"]
+    def compete(_):
+        return approve(API(manager.url,manager.key,manager.token),pid,version)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        require(sorted(pool.map(compete,range(2)))==[(200,False),(200,True)],"Concurrent approval")
+    print("PASS: revision RPC, active manager only, direct PATCH denied, stale field and concurrent approval")
     expected={"website":"published","facebook":"manual_share","whatsapp_groups":"manual_share","whatsapp_customers":"blocked"}
     require_states(expected,1)
     public=get(anon,"published_properties")
@@ -74,13 +86,15 @@ def exercise_review(anon, server, sessions, message_id):
         require(status in (401,403) or (status==200 and rows==[]),"Queue leaked to unprivileged role")
     status,_=manager.rest("PATCH","publication_jobs",{"property_id":"eq."+pid},{"state":"published"},prefer="return=minimal")
     require(status in (401,403),"Manager could directly falsify queue receipt")
-    require(set_status("approved") in (200,204),"Safe repeated approval failed")
+    require(approve(manager,pid,version)==(200,False),"Approval replay")
     require_states(expected,1)
     require(set_status("rejected") in (200,204),"Withdrawal failed")
     require_states({k:"cancelled" for k in expected},1)
     require(get(anon,"published_properties")==[],"Withdrawn property remained visible")
     require(set_status("approved") in (400,403),"Reapproval skipped pending state")
-    require(set_status("pending") in (200,204) and set_status("approved") in (200,204),"Reapproval failed")
+    require(set_status("pending") in (200,204),"Withdrawal failed")
+    require(approve(manager,pid,version)==(200,False),"Old generation reused")
+    review_fixture(manager,pid)
     require_states(expected,2)
     print("PASS: atomic manager approval, queue isolation, no external sends, replay and withdrawal",flush=True)
     status,_=manager.rest("DELETE","properties",{"id":"eq."+pid},prefer="return=minimal")
@@ -143,9 +157,7 @@ def exercise_freeze(anon, manager, pid, path, sessions):
     version = read(manager,"properties",prop)[0]["updated_at"]
     code, _ = manager.rest("PATCH","property_images",images,{"alt_text":"Revised"},prefer="return=minimal")
     require(code in (200,204), "Pending image edit denied")
-    code, rows = manager.rest("PATCH","properties",{**prop,"updated_at":"eq."+version},
-                              {"status":"approved"},prefer="return=representation")
-    require(code == 200 and rows == [], "Stale review allowed")
+    require(approve(manager,pid,version)==(200,False), "Stale image review allowed")
     generation(1, True)
     # Both requests must contend on the parent. Only one can succeed for the same review version.
     version = read(manager,"properties",prop)[0]["updated_at"]
@@ -153,14 +165,13 @@ def exercise_freeze(anon, manager, pid, path, sessions):
         api = API(manager.url,manager.key,manager.token)
         if edit:
             return api.rest("PATCH","property_images",images,{"alt_text":"Race"},prefer="return=representation")
-        return api.rest("PATCH","properties",{**prop,"updated_at":"eq."+version},
-                        {"status":"approved"},prefer="return=representation")
+        return approve(api,pid,version)
     with ThreadPoolExecutor(max_workers=2) as pool:
         edit, approval = pool.map(racing, [True, False])
     require((edit[0] == 400 and approval[0] == 200 and approval[1])
-            or (edit[0] == 200 and edit[1] and approval == (200, [])), "Image approval race")
+            or (edit[0] == 200 and edit[1] and approval == (200, False)), "Image approval race")
     if not approval[1]:
-        require(change({"status":"approved"}) in (200,204), "Separate approval failed")
+        review_fixture(manager,pid)
     generation(2, False)
     require(read(anon,"published_properties",prop)[0]["price_jod"] == 12345, "Revised price missing")
     print("PASS: immutable approval, private edits, protected Storage, image race and new generation", flush=True)

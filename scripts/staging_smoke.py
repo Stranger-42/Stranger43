@@ -4,7 +4,6 @@ Requires explicit opt-in and a disposable, active staging manager.
 Never pointed at the current production project, and never uses service keys.
 """
 import base64
-from datetime import datetime, timezone
 from pathlib import Path
 import json
 import os
@@ -75,6 +74,17 @@ class API:
         return self.call(method, path, body, prefer=prefer)
 
 
+def approve(api, pid, revision):
+    return api.rest("POST", "rpc/approve_reviewed_property",
+                    body={"p_listing": pid, "p_expected": revision})
+
+
+def review_fixture(manager, pid):
+    code, rows = manager.rest("GET", "properties", {"id":"eq."+pid, "select":"updated_at"})
+    require(code == 200 and len(rows) == 1, "Fixture revision unavailable")
+    require(approve(manager, pid, rows[0]["updated_at"]) == (200, True), "Fixture approval failed")
+
+
 def require(ok, label):
     if not ok:
         raise AssertionError(label)
@@ -130,11 +140,7 @@ def exercise(url, key, email, password, *, anon_token=None, check_roles=None, ch
         status, _ = anon.call("POST", sign_endpoint, {"expiresIn": 60})
         require(status in (400, 401, 403, 404), "Pending image is accessible publicly.")
 
-        status, _ = manager.rest("PATCH", "properties", {"id": "eq." + pid, "status": "eq.pending"},
-            {"status": "approved", "approved_at": datetime.now(timezone.utc).isoformat(),
-             "published_at": datetime.now(timezone.utc).isoformat()},
-             prefer="return=minimal")
-        require(status in (200, 204), "Manager approval request failed.")
+        review_fixture(manager, pid)
         public = rows(anon, "published_properties", "*")
         require(len(public) == 1 and public[0]["status"] == "approved", "Approved listing did not become public.")
         allowed = {"id", "listing_number", "title", "description", "property_type", "transaction_type", "region",
