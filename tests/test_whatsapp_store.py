@@ -79,7 +79,8 @@ class StoreTests(unittest.TestCase):
     def test_application_factory_wires_verified_messages_to_storage(self):
         from io import BytesIO
         raw = payload(message())
-        settings = {"META_MODE":"isolated-fixture", "META_GRAPH_VERSION":"v1.0",
+        settings = {"META_MODE":"staging-text",
+                    "META_TEXT_CONFIRM":f"text-only:{STAGING}:callback.invalid:123456:987654",
                     "META_WEBHOOK_URL":"https://callback.invalid/webhooks/whatsapp",
                     "META_WHATSAPP_ACCOUNT_ID": CONFIG.account_id,
                     "META_WHATSAPP_PHONE_ID": CONFIG.phone_number_id,
@@ -89,7 +90,9 @@ class StoreTests(unittest.TestCase):
                     "AQABA_STAGING_INTAKE_SECRET_KEY": KEY,
                     "AQABA_STAGING_INTAKE_CONFIRM": f"intake-staging:{STAGING}"}
         store = Mock()
-        with patch("whatsapp_store.create_staging_store", return_value=store):
+        with patch.object(deployment,"APPROVED_STAGING_REFS",{STAGING}), patch(
+                "whatsapp_store.APPROVED_TEXT_ROUTES",{(STAGING,"callback.invalid","123456","987654")}), patch(
+                "whatsapp_store.create_staging_store", return_value=store):
             app = create_staging_application(settings.get)
             with self.assertRaises(ValueError):
                 create_staging_application({**settings,"META_MODE":"live"}.get)

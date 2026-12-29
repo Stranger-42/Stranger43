@@ -149,7 +149,7 @@ def parse_inbox(raw, config):
     return tuple(seen.values())
 
 
-def receive_webhook(raw, signature, config, store_batch):
+def receive_webhook(raw, signature, config, store_batch, *, text_only=False):
     """Return 200 only after durable, idempotent persistence.
 
     store_batch receives a tuple of InboxMessage objects. The production adapter
@@ -168,6 +168,8 @@ def receive_webhook(raw, signature, config, store_batch):
         return WebhookResponse(403, "Forbidden")
     except (ValueError, TypeError, UnicodeError, RecursionError):
         return WebhookResponse(400, "Bad request")
+    if text_only and any(msg.kind != "text" for msg in batch):
+        return WebhookResponse(400, "Unsupported batch")
     if batch:
         try:
             store_batch(batch)

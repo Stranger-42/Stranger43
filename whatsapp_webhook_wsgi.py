@@ -14,7 +14,22 @@ REASONS = {200: "OK", 400: "Bad Request", 403: "Forbidden", 404: "Not Found",
            503: "Service Unavailable"}
 
 
-def create_application(config, store_batch):
+def https_only(app, host):
+    def guarded(environ, start_response):
+        # Scheme must come from trusted server config, never forwarded headers.
+        if (environ.get("wsgi.url_scheme") != "https" or environ.get("HTTP_HOST") != host
+                or any(k == "HTTP_FORWARDED" or k.startswith("HTTP_X_FORWARDED_") for k in environ)
+                or environ.get("SCRIPT_NAME") or environ.get("HTTP_TRANSFER_ENCODING")
+                or (environ.get("REQUEST_METHOD") == "POST" and
+                    (environ.get("QUERY_STRING") or environ.get("HTTP_CONTENT_ENCODING")
+                     or environ.get("CONTENT_TYPE", "").split(";")[0].strip().lower() != "application/json"))):
+            start_response("403 Forbidden", [("Cache-Control", "no-store"), ("Content-Length", "0")])
+            return [b""]
+        return app(environ, start_response)
+    return guarded
+
+
+def create_application(config, store_batch, *, text_only=False):
     if not callable(store_batch):
         raise ValueError("A durable inbox persistence callback is required.")
 
@@ -37,6 +52,9 @@ def create_application(config, store_batch):
                 return output(WebhookResponse(400, "Bad request"))
             try:
                 fields = parse_qs(raw_query, keep_blank_values=True, max_num_fields=16)
+                if text_only and (set(fields) != {"hub.mode","hub.verify_token","hub.challenge"}
+                                  or len(raw_query.split("&")) != 3):
+                    return output(WebhookResponse(400, "Bad request"))
                 if any(len(values) != 1 for values in fields.values()):
                     return output(WebhookResponse(400, "Bad request"))
             except ValueError:
@@ -58,6 +76,6 @@ def create_application(config, store_batch):
             return output(WebhookResponse(400, "Bad request"))
         if not isinstance(raw, bytes) or len(raw) != length:
             return output(WebhookResponse(400, "Bad request"))
-        return output(receive_webhook(raw, environ.get("HTTP_X_HUB_SIGNATURE_256"), config, store_batch))
+        return output(receive_webhook(raw, environ.get("HTTP_X_HUB_SIGNATURE_256"), config, store_batch, text_only=text_only))
 
     return application

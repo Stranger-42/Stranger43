@@ -17,7 +17,7 @@
 
 ## إعداد خدمة المعاينة (بعد الاعتماد فقط)
 
-تتطلب دالة `create_staging_application(get)` إعدادات خادمية: META_WHATSAPP_ACCOUNT_ID، META_WHATSAPP_PHONE_ID، META_APP_SECRET، META_VERIFY_TOKEN، AQABA_STAGING_REF، AQABA_STAGING_URL، AQABA_STAGING_INTAKE_SECRET_KEY، AQABA_STAGING_INTAKE_CONFIRM (بالصيغة intake-staging:<ref>). لا تضع القيم في مستودع عام أو في واجهة Streamlit. مفتاح Supabase الخادمي قوي الصلاحية؛ يجب أن يكون مخصصاً للخدمة في مخزن الأسرار وليس للعميل. لا يُشغّل المصنع خادماً بنفسه. يجب أيضاً منع تسجيل query string الخاص بطلب التحقق في سجلات HTTP وقيمة hub.verify_token.
+راجع [إعداد خدمة استقبال النصوص المستقلة](staging-text.md) لقوائم الموافقة وإقرارات التشغيل والأسرار وضبط TLS. لا تستخدم إعدادات المحاكي لتشغيل الخدمة.
 
 ## ما يلزم قبل التشغيل الخارجي
 

@@ -85,13 +85,29 @@ def create_staging_store(project_ref, url, key, *, confirmation):
     return create_store_batch(rpc)
 
 
+# Independently reviewed complete tuples. Never populate from environment.
+APPROVED_TEXT_ROUTES = frozenset()
+
+
 def create_staging_application(get):
-    """Explicit staging-only WSGI factory; does not start a server."""
-    from whatsapp_meta_test import MetaTestConnector
-    settings = {k: get(k) for k in ("META_MODE", "META_WEBHOOK_URL", "META_GRAPH_VERSION",
-                                    "META_WHATSAPP_ACCOUNT_ID", "META_WHATSAPP_PHONE_ID")}
-    store = create_staging_store(get("AQABA_STAGING_REF"), get("AQABA_STAGING_URL"),
+    """Server-only text ingress. Startup must fail before serving a wrong route."""
+    from whatsapp_inbox import WebhookConfig
+    from whatsapp_webhook_wsgi import PATH, create_application, https_only
+    ref = get("AQABA_STAGING_REF")
+    if not isinstance(ref, str):
+        raise ValueError("Text staging disabled")
+    approved_project("staging", ref)
+    account, phone = get("META_WHATSAPP_ACCOUNT_ID"), get("META_WHATSAPP_PHONE_ID")
+    callback = get("META_WEBHOOK_URL")
+    host = next((h for r,h,a,p in APPROVED_TEXT_ROUTES
+                 if (r,a,p)==(ref,account,phone) and callback == f"https://{h}{PATH}"), None)
+    if (not host or get("META_MODE") != "staging-text"
+            or get("META_TEXT_CONFIRM") != f"text-only:{ref}:{host}:{account}:{phone}"):
+        raise ValueError("Text staging disabled")
+    config = WebhookConfig(account, phone, get("META_APP_SECRET"), get("META_VERIFY_TOKEN"))
+    if config.app_secret == config.verify_token:
+        raise ValueError("Separate credentials required")
+    store = create_staging_store(ref, get("AQABA_STAGING_URL"),
                                  get("AQABA_STAGING_INTAKE_SECRET_KEY"),
                                  confirmation=get("AQABA_STAGING_INTAKE_CONFIRM"))
-    return MetaTestConnector(settings, app_secret=get("META_APP_SECRET"),
-                             verify_token=get("META_VERIFY_TOKEN"), store_batch=store)
+    return https_only(create_application(config, store, text_only=True), host)
