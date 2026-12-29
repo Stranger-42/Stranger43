@@ -18,7 +18,8 @@ alter table storage.objects enable row level security;
 """
 
 
-def exercise(bin_dir, inbox, writer, rpc):
+def exercise(bin_dir, inbox, writer, rpc, *, tls=False):
+    from writer_driver import native_tls, run_isolated
     with tempfile.TemporaryDirectory(prefix="wa-") as root:
         data = root + "/data"
         env = {"PATH": "/usr/bin:/bin", "HOME": root, "LC_ALL": "C",
@@ -41,6 +42,9 @@ def exercise(bin_dir, inbox, writer, rpc):
         call("initdb", "-D", data, "-U", "postgres", "--pwfile=" + str(pwfile),
              "--auth=scram-sha-256", "--no-locale", "-E", "UTF8")
         pwfile.unlink()
+        if tls:
+            native_tls(data)
+            env["PGSSLMODE"] = "require"
         call("pg_ctl", "-D", data, "-l", root + "/server.log", "-o",
              "-c unix_socket_directories= -h 127.0.0.1 -p 57431 -c password_encryption=scram-sha-256", "-w", "start")
         try:
@@ -71,5 +75,9 @@ def exercise(bin_dir, inbox, writer, rpc):
                     "where wa_message_id='tcp-synthetic';") != "1":
                 raise RuntimeError("Duplicate or missing intake")
             print("PASS: SCRAM TCP login, bad password denied, direct DML and SET ROLE denied, replay")
+            def read(sql):
+                return call("psql", *admin, password=admin_password, sql=sql)
+
+            run_isolated(data, secret, read, tls)
         finally:
             call("pg_ctl", "-D", data, "-m", "immediate", "-w", "stop")

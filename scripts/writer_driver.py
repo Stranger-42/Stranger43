@@ -1,0 +1,78 @@
+"""Only called by the disposable PostgreSQL test. No application registration."""
+import os
+from pathlib import Path
+import subprocess
+import sys
+from unittest.mock import patch
+
+
+def native_tls(data):
+    for name in ("writer.localhost", "untrusted.localhost"):
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+                        "-days", "1", "-subj", "/CN=" + name, "-addext", "subjectAltName=DNS:" + name,
+                        "-keyout", name + ".key", "-out", name + ".crt"],
+                       cwd=data, check=True, capture_output=True)
+    Path(data, "writer.localhost.key").chmod(0o600)
+    with Path(data, "postgresql.conf").open("a") as f:
+        f.write("\nssl=on\nssl_cert_file='writer.localhost.crt'\nssl_key_file='writer.localhost.key'\n")
+    hba = Path(data, "pg_hba.conf")
+    hba.write_text("hostnossl all all 127.0.0.1/32 reject\n" + hba.read_text())
+
+
+def check_driver(data, password, read, tls):
+    import psycopg
+    from whatsapp_inbox import receive_webhook
+    from whatsapp_writer_adapter import isolated_text_store
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
+    from test_whatsapp_inbox import CONFIG, message, payload, signature
+
+    assert psycopg.__version__ == "3.2.13"
+    options = dict(hostaddr="127.0.0.1", host="writer.localhost", port=57431,
+                   dbname="postgres", user="ci_wa_writer", password=password,
+                   connect_timeout=4, gssencmode="disable", sslmode="disable")
+    if tls:
+        options.update(sslmode="verify-full", sslrootcert=str(Path(data, "writer.localhost.crt")))
+        for change, reason in [
+            (dict(host="wrong.localhost"), "does not match"),
+            (dict(sslrootcert=str(Path(data, "untrusted.localhost.crt"))), "certificate verify failed"),
+            (dict(sslmode="disable"), "rejects connection"),
+        ]:
+            try:
+                with psycopg.connect(**(options | change)):
+                    raise AssertionError("Unsafe connection")
+            except psycopg.OperationalError as exc:
+                if reason not in str(exc):
+                    raise AssertionError("Unexpected TLS rejection") from None
+        print("PASS: native verify-full rejected wrong CA, hostname and plaintext")
+
+    sessions = []
+
+    def connect():
+        db = psycopg.connect(**options)
+        assert db.pgconn.ssl_in_use == tls
+        sessions.append(db)
+        return db
+
+    store = isolated_text_store(connect=connect)
+    for batch, expected in [
+        ([message()], 200), ([message()], 200),
+        ([message(number=2), message(text={"body": "conflict"})], 503),
+    ]:
+        raw = payload(*batch)
+        assert receive_webhook(raw, signature(raw), CONFIG, store, text_only=True).status == expected
+        assert sessions[-1].closed
+        assert read("select wa_message_id from public.whatsapp_messages "
+                    "where wa_message_id like 'wamid.synthetic.%';") == "wamid.synthetic.1"
+    assert len(sessions) == 3
+    with connect() as db:
+        try:
+            db.execute("select * from public.whatsapp_messages")
+            raise AssertionError("Direct access")
+        except psycopg.errors.InsufficientPrivilege:
+            db.rollback()
+    print("PASS: Psycopg signed webhook 200/200/503, committed replay, atomic conflict and denied read")
+
+
+def run_isolated(data, password, read, tls):
+    with patch.dict(os.environ, {"HOME": data, "PATH": "/usr/bin:/bin", "LC_ALL": "C"}, clear=True):
+        check_driver(data, password, read, tls)

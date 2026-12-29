@@ -120,4 +120,13 @@ from writer_tcp import exercise
 bins = sorted(Path("/usr/lib/postgresql").glob("*/bin/initdb"))
 if not bins:
     raise SystemExit("Runner lacks PostgreSQL server binaries")
-exercise(bins[-1].parent, package(), writer, rpc)
+# Python 3.13 Linux runner only. Pin the pure Python PyPI wheel, use system libpq.
+import tempfile
+with tempfile.TemporaryDirectory() as driver:
+    pin = Path(driver) / "pin.txt"
+    pin.write_text("psycopg==3.2.13 --hash=sha256:a481374514f2da627157f767a9336705ebefe93ea7a0522a6cbacba165da179a\n")
+    subprocess.run([sys.executable, "-m", "pip", "--isolated", "install",
+                    "--index-url", "https://pypi.org/simple", "--only-binary=:all:",
+                    "--no-deps", "--target", driver, "--require-hashes", "-r", str(pin)], check=True)
+    sys.path.insert(0, driver)
+    exercise(bins[-1].parent, package(), writer, rpc, tls=True)
