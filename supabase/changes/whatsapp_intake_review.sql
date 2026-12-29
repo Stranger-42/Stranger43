@@ -144,13 +144,15 @@ begin
        case when msg_kind='text' then '[]'::jsonb
             else jsonb_build_array(jsonb_build_object('type',msg_kind,'id',media)) end,
        null,'received',provider_account,provider_phone,msg_epoch,msg_kind,nullif(media,''),fingerprint)
-    on conflict (wa_message_id) do nothing;
+    -- Arbitrate both the global key and scoped unique index during races.
+    -- A skipped insert still requires an exact fingerprint below.
+    on conflict do nothing;
     get diagnostics changed = row_count;
 
     if changed=0 then
       select source_digest into existing from public.whatsapp_messages
         where wa_message_id=provider_id;
-      if existing is distinct from fingerprint then
+      if not found or existing is distinct from fingerprint then
         -- Never overwrite a record or acknowledge a conflicting replay.
         -- The exception rolls back earlier inserts in this same RPC.
         raise exception 'Conflicting incoming message' using errcode='23505';

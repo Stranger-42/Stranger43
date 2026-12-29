@@ -112,9 +112,12 @@ def run():
         status, _ = rpc(api, [item])
         require(status in (401, 403, 404), f"Unprivileged RPC unexpectedly allowed ({status})")
     # Separate clients make overlapping delivery requests through real PostgREST.
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        results = list(pool.map(lambda _: rpc(API(url, service_key, service_key), [item]), range(2)))
-    require(all(status == 200 and result == 1 for status, result in results), "Concurrent duplicate intake was not acknowledged")
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        for i in range(5):
+            sample = item if i == 0 else {**item, "message_id": "wamid.race." + uuid.uuid4().hex}
+            results = list(pool.map(lambda _: rpc(API(url, service_key, service_key), [sample]), range(4)))
+            require(all(status == 200 and result == 1 for status, result in results),
+                    f"Concurrent intake statuses {[status for status, _ in results]}")
     manager = sessions["active"]
     status, records = manager.rest("GET", "whatsapp_messages", {"select": "id,message_text,processing_status", "wa_message_id": "eq." + item["message_id"]})
     require(status == 200 and len(records) == 1 and records[0]["processing_status"] == "received"
