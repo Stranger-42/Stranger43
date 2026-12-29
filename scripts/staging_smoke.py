@@ -51,12 +51,12 @@ class API:
         self.url, self.key, self.token = url, key, token
         self.opener = build_opener(NoRedirect())
 
-    def call(self, method, path, body=None, *, binary=False, prefer=None, raw_response=False):
+    def call(self, method, path, body=None, *, binary=False, prefer=None, raw_response=False, mime="image/png"):
         headers = {"apikey": self.key}
         if self.token:
             headers["Authorization"] = f"Bearer {self.token}"
         if body is not None:
-            headers["Content-Type"] = "image/png" if binary else "application/json"
+            headers["Content-Type"] = mime if binary else "application/json"
         if prefer:
             headers["Prefer"] = prefer
         data = body if binary else json.dumps(body).encode() if body is not None else None

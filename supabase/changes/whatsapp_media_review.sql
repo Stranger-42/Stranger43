@@ -24,6 +24,9 @@ create table private.wa_media_jobs (
   state text not null default 'pending' check(state in ('pending','working','failed','complete')),
   attempts int not null default 0 check(attempts between 0 and 3),
   lease uuid, deadline timestamptz,
+  settling boolean not null default false,
+  transcript text check(kind='audio' and length(btrim(transcript)) between 1 and 4096 or transcript is null),
+  mime text check((kind='image' and mime in ('image/jpeg','image/png')) or (kind='audio' and mime='audio/ogg')),
   digest text check(digest ~ '^[a-f0-9]{64}$'),
   object_key text generated always as ('v1/' || id::text || '/' || digest) stored,
   check ((state='working') = (lease is not null and deadline is not null)),
@@ -35,7 +38,7 @@ revoke all on private.wa_media_jobs from public, anon, authenticated, service_ro
 -- Only this routine mutates jobs. Identity comes from the immutable inbox,
 -- never from the worker. A lost lease cannot complete a newer attempt.
 create function public.wa_media_step(p_message uuid, p_action text,
-  p_lease uuid default null, p_digest text default null)
+  p_lease uuid default null, p_digest text default null, p_mime text default null, p_transcript text default null)
 returns jsonb language plpgsql security definer set search_path='' as $$
 declare
   m public.whatsapp_messages%rowtype;
@@ -58,20 +61,34 @@ begin
   if p_action='claim' then
     if j.state='complete' then return '{"status":"duplicate"}'; end if;
     if j.state='working' and j.deadline>clock_timestamp() then return '{"status":"busy"}'; end if;
-    if j.attempts>=3 then
+    if j.attempts=3 and not j.settling and j.digest is not null and exists (
+      select 1 from storage.objects where bucket_id='wa-private-media' and name=j.object_key
+    ) then
+      -- One verification lease only. Never authorize another prepare or upload.
+      update private.wa_media_jobs set settling=true,state='working',
+        lease=gen_random_uuid(),deadline=clock_timestamp()+interval '5 minutes'
+        where id=j.id returning * into j;
+    elsif j.attempts>=3 then
       update private.wa_media_jobs set state='failed',lease=null,deadline=null where id=j.id;
       return '{"status":"failed"}';
-    end if;
-    update private.wa_media_jobs set attempts=attempts+1,state='working',
+    else
+      update private.wa_media_jobs set attempts=attempts+1,state='working',
       lease=gen_random_uuid(),deadline=clock_timestamp()+interval '5 minutes'
       where id=j.id returning * into j;
+    end if;
   elsif j.state<>'working' or j.lease is distinct from p_lease or j.deadline<=clock_timestamp() then
     raise exception 'Invalid lease';
-  elsif p_action='prepare' and p_digest is not null then
+  elsif p_action='prepare' and not j.settling and p_digest is not null and p_mime is not null then
+    if (j.kind='audio') <> (p_transcript is not null) and j.transcript is null then
+      raise exception 'Invalid transcript';
+    end if;
+    if j.digest is not null and (j.mime<>p_mime or p_transcript is not null) then
+      raise exception 'Prepared metadata is immutable';
+    end if;
     if j.digest is not null and j.digest<>p_digest then raise exception 'Content changed'; end if;
-    update private.wa_media_jobs set digest=p_digest where id=j.id returning * into j;
+    update private.wa_media_jobs set digest=p_digest,mime=p_mime,transcript=coalesce(transcript,p_transcript) where id=j.id returning * into j;
   elsif p_action='fail' then
-    update private.wa_media_jobs set state=case when attempts>=3 then 'failed' else 'pending' end,
+    update private.wa_media_jobs set state=case when attempts>=3 and (digest is null or settling) then 'failed' else 'pending' end,
       lease=null,deadline=null where id=j.id returning * into j;
   elsif p_action='complete' and j.digest=p_digest and exists (
     select 1 from storage.objects where bucket_id='wa-private-media' and name=j.object_key
@@ -80,8 +97,10 @@ begin
   else
     raise exception 'Invalid transition or missing object';
   end if;
-  return jsonb_build_object('status',j.state,'lease',j.lease,'key',j.object_key,'sha256',j.digest,'attempt',j.attempts);
+  return jsonb_build_object('status',j.state,'lease',j.lease,'key',j.object_key,'sha256',j.digest,'attempt',j.attempts,
+    'settling',j.settling,'mime',j.mime,'kind',j.kind,'account',j.account,'phone',j.phone,
+    'sender',j.sender,'media',j.media,'transcribed',j.transcript is not null);
 end $$;
-revoke all on function public.wa_media_step(uuid,text,uuid,text) from public,anon,authenticated;
-grant execute on function public.wa_media_step(uuid,text,uuid,text) to service_role;
+revoke all on function public.wa_media_step(uuid,text,uuid,text,text,text) from public,anon,authenticated;
+grant execute on function public.wa_media_step(uuid,text,uuid,text,text,text) to service_role;
 commit;

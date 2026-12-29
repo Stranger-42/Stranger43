@@ -127,7 +127,7 @@ def run():
     require(status == 200 and rows == [], "Failed batch did not roll back")
     print("PASS: real PostgREST WhatsApp RPC authorization, concurrent replay, privacy and atomic rollback", flush=True)
     exercise_review(anon, server, sessions, records[0]["id"])
-    exercise_media(anon, server, sessions, item)
+    exercise_media(anon, server, sessions, item, container)
     print("PASS: isolated Supabase Auth + REST + Storage integration", flush=True)
 
 
