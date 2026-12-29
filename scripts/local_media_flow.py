@@ -220,15 +220,57 @@ def exercise_media(anon, server, sessions, item, container):
     print("PASS: selected transcript authorization, scope, completion and three-source preview", flush=True)
 
     # Independently typed public data. No suggestion object or source copied.
-    draft = {"p_message_id": text_id, "p_title": "شقة مراجعة في العقبة", "p_property_type": "apartment",
+    draft = {"p_messages": ids, "p_group_confirmed": True, "p_consent_kind": "written", "p_title": "شقة مراجعة في العقبة", "p_property_type": "apartment",
              "p_transaction_type": "sale", "p_neighborhood": "الكرامة", "p_price_jod": 42000,
              "p_area_sqm": 100, "p_description": "وصف معتمد", "p_owner_name": "مالك خاص",
              "p_owner_phone": "0000000003", "p_permission_confirmed": False}
     create = "/rest/v1/rpc/create_whatsapp_draft"
     require(manager.call("POST", create, draft)[0] == 400, "Consent bypassed")
     draft["p_permission_confirmed"] = True
-    code, pid = manager.call("POST", create, draft)
-    require(code == 200 and isinstance(pid, str), f"Manual draft failed ({code})")
+    def submit(group, **changes):
+        from staging_smoke import API
+        client = API(manager.url, manager.key, manager.token)
+        return client.call("POST", create, {**draft, "p_messages": group, **changes})
+
+    for api in (anon, server, sessions["ordinary"], sessions["inactive"]):
+        require(api.call("POST", create, draft)[0] in (401, 403, 404), "Unauthorized group")
+        require(api.rest("GET", "whatsapp_draft_links", {"select": "*"})[0] in (401, 403, 404),
+                "Private consent leaked")
+    legacy = {k: v for k, v in draft.items() if k not in ("p_messages", "p_consent_kind", "p_group_confirmed")}
+    require(manager.call("POST", create, {**legacy, "p_message_id": audio})[0] == 404, "Legacy RPC available")
+    for change in ({"p_group_confirmed": False}, {"p_consent_kind": "unknown"}, {"p_price_jod": -1}):
+        require(submit(ids, **change)[0] == 400, "Invalid metadata")
+    for bad in ([mid, replay], [audio, failed], [mid, mid], [audio, source("", "text", sender_id="33")],
+                [text_id, str(uuid4())], [], [str(uuid4()) for _ in range(21)]):
+        require(submit(bad)[0] == 400, "Invalid sources accepted")
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(submit, [ids, ids[::-1]]))
+    code, pid = results[0]
+    require(code == 200 and isinstance(pid, str) and results[1] == results[0],
+            f"Group replay failed {[x[0] for x in results]}")
+    code, linked = manager.rest("GET", "whatsapp_messages", {
+        "select": "processing_status,property_id", "id": "in.(" + ",".join(ids) + ")"})
+    require(code == 200 and linked == [{"processing_status":"processed","property_id":pid}] * 3,
+            "Incomplete source linkage")
+    fixture_sql(f"""do $$ begin
+      if (select count(*) from private.whatsapp_draft_links l join public.admin_users a
+          on a.user_id=l.reviewed_by and a.active where l.property_id='{UUID(pid)}'
+          and l.consent_kind='written' and l.created_at is not null) <> 3 then
+        raise exception 'Missing private consent';
+      end if;
+    end $$;""")
+    extra = source("", "text", "بيانات خاصة")
+    for overlap in ([audio], [text_id, extra], ids + [extra], [replay, extra]):
+        require(submit(overlap)[0] == 409, "Overlap or repeated media accepted")
+    require(submit(ids, p_title="Changed")[0] == 409, "Changed request accepted")
+    require(submit(ids, p_consent_kind="verbal")[0] == 409, "Consent overwritten")
+    code, remaining = manager.rest("GET", "whatsapp_messages", {
+        "select": "processing_status,property_id", "id": "eq." + extra})
+    require(code == 200 and remaining == [{"processing_status":"received","property_id":None}],
+            "Rollback failed")
+    code, copies = manager.rest("GET", "properties", {"title":"eq." + draft["p_title"], "select":"id"})
+    require(code == 200 and copies == [{"id":pid}], "Orphan draft after failed link")
+    print("PASS: exact concurrent group replay, consent audit, overlap rejection and rollback", flush=True)
     require(request(manager, ids)[0] == 400, "Resolved source accepted")
     query = {"id": "eq." + pid, "select": "*"}
     code, pending = manager.rest("GET", "properties", query)
@@ -243,3 +285,20 @@ def exercise_media(anon, server, sessions, item, container):
             ("تفريغ خاص", "وصف صورة خاص", "ملاحظة خاصة", "مالك خاص", "0000000003", "wa-private-media",
              "sender_phone", "owner_contact_phone", "transcript", *ids, *uploads)), "Private source leak")
     print("PASS: manual consent, pending isolation, approved public fields only", flush=True)
+
+    # One shared source. The loser must leave its exclusive message untouched.
+    left, center, right = [source("", "text", "اختبار التداخل") for _ in range(3)]
+    groups = [[left, center], [center, right]]
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        outcomes = list(pool.map(submit, groups))
+    require(sorted(x[0] for x in outcomes) == [200, 409], "Overlapping race did not serialize")
+    winner = 0 if outcomes[0][0] == 200 else 1
+    unused = right if winner == 0 else left
+    require(request(manager, [unused]) == (200, []), "Losing source consumed")
+    removed = outcomes[winner][1]
+    code, _ = manager.rest("DELETE", "properties", {"id":"eq." + removed}, prefer="return=minimal")
+    require(code in (200, 204), "Isolated draft removal failed")
+    for group in (groups[winner], [center], [unused, center]):
+        require(submit(group)[0] == 409, "Deleted draft recreated")
+    require(request(manager, [unused]) == (200, []), "Tombstone consumed new source")
+    print("PASS: concurrent partial overlap, untouched loser, permanent group tombstones", flush=True)

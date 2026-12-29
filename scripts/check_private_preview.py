@@ -22,9 +22,13 @@ if sb.rpc.called:
 at=AppTest.from_string(script).run()
 assert not at.exception
 at.multiselect[0].set_value(['0','1']).run()
-at.button[0].click().run()
+at.checkbox[0].check().run()
 assert not at.exception and any("45000" in t.value for t in at.text)
 assert all(x.value is None for x in at.selectbox)
 assert at.number_input[0].value is None
-assert not any(c.value for c in at.checkbox)
+assert len(at.checkbox) == 2 and not at.checkbox[1].value
+at.button[0].click().run()
+assert not at.exception and at.warning
+at.multiselect[0].set_value(['0']).run()
+assert not at.exception and not at.checkbox[0].value and not at.button
 print("PASS real Streamlit panel selection, private preview, empty fields, read-only audio RPC")

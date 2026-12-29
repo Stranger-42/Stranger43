@@ -7,7 +7,7 @@ from staging_smoke import API, require
 def exercise_review(anon, server, sessions, message_id):
     manager=sessions["active"]
     payload={
-        "p_message_id":message_id,"p_title":"Reviewed apartment only",
+        "p_messages":[message_id],"p_group_confirmed":True,"p_consent_kind":"written","p_title":"Reviewed apartment only",
         "p_property_type":"apartment","p_transaction_type":"sale",
         "p_neighborhood":"العقبة","p_price_jod":42000,"p_owner_name":"Synthetic owner",
         "p_owner_phone":"0000000001","p_permission_confirmed":True,

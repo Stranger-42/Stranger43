@@ -87,12 +87,13 @@ def review_widget(st, messages, *, manager, load):
     def label(mid):
         row = options[mid]
         return f"{row['source_kind']} · {row.get('received_at', '')} · {mid[:8]}"
-    with st.expander("اقتراحات خاصة للمدير من رسائل محددة"):
+    with st.expander("اختيار مصادر المسودة ومعاينة الاقتراحات الخاصة"):
         st.caption("اختر رسائل عقار واحد فقط. لا تُنسخ الاقتراحات إلى المسودة.")
         selected = st.multiselect("رسائل المصدر", list(options), format_func=label, default=[], max_selections=20)
         if not selected:
             return
-        if not st.button("أؤكد أن الرسائل لعقار واحد وأطلب عرض الاقتراحات"):
+        if not st.checkbox("أؤكد أن هذه الرسائل تخص عقاراً واحداً وأريد مراجعتها معاً",
+                           key="wa_group_" + "_".join(sorted(selected))):
             return
         try:
             result, transaction, basis = selected_preview([options[k] for k in selected], load=load,
@@ -112,3 +113,4 @@ def review_widget(st, messages, *, manager, load):
             if keys:
                 st.text(title + " · " + "، ".join(FIELDS[k] for k in keys))
         st.caption("تحقق يدوياً من العملة والمدة والسعر وإذن المالك. الفيلا غير مدعومة حالياً.")
+        return sorted(selected)

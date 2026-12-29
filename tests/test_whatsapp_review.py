@@ -44,10 +44,10 @@ class ReviewTests(TestCase):
         original = deepcopy(rows)
         ui = MagicMock()
         ui.multiselect.return_value = ["one", "two"]
-        ui.button.return_value = False
+        ui.checkbox.return_value = False
         review_widget(ui, rows, manager=True, load=lambda ids: [])
         ui.text.assert_not_called()
-        ui.button.return_value = True
+        ui.checkbox.return_value = True
         review_widget(ui, rows, manager=True, load=lambda ids: [])
         shown = str(ui.text.call_args_list)
         self.assertIn("45000", shown)
@@ -94,10 +94,10 @@ class ReviewTests(TestCase):
         ui, load = MagicMock(), MagicMock(return_value=["42000 JOD، تفريغ خاص"])
         rows = [row(), row("audio", "", source_kind="audio")]
         ui.multiselect.return_value = ["one", "audio"]
-        ui.button.return_value = False
+        ui.checkbox.return_value = False
         review_widget(ui, rows, manager=True, load=load)
         load.assert_not_called()
-        ui.button.return_value = True
+        ui.checkbox.return_value = True
         review_widget(ui, rows, manager=True, load=load)
         load.assert_called_once_with(["one", "audio"])
         self.assertIn("42000", str(ui.text.call_args_list))
@@ -108,7 +108,7 @@ class ReviewTests(TestCase):
         for response in ([], [""], [{"key": "private"}], None, ["one", "two"], RuntimeError("secret")):
             ui, load = MagicMock(), MagicMock()
             ui.multiselect.return_value = ["one", "two"]
-            ui.button.return_value = True
+            ui.checkbox.return_value = True
             load.side_effect = [response]
             review_widget(ui, [row(), row("two", "", source_kind="audio")], manager=True, load=load)
             ui.warning.assert_called_once()

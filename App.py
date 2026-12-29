@@ -271,7 +271,7 @@ def whatsapp_review_panel(sb):
     if not messages: st.info("لا توجد رسائل واردة.")
     def load_audio(ids):
         return sb.rpc("preview_wa_audio", {"p_messages": ids, "p_confirmed": True}).execute().data
-    review_widget(st, messages, manager=manager, load=load_audio)
+    selected = review_widget(st, messages, manager=manager, load=load_audio)
     for msg in messages:
         mid=msg["id"]
         with st.expander(f"رسالة {mid[:8]} · {msg.get('source_kind') or '—'} · {msg.get('processing_status') or '—'} · {msg.get('received_at') or ''}"):
@@ -284,33 +284,40 @@ def whatsapp_review_panel(sb):
                 continue
             if msg.get("source_kind") in ("image","audio"):
                 st.caption("تتطلب المعاينة اكتمال معالجة الوسائط الخاصة. لا تُرفق الملفات بالمسودة تلقائياً.")
-            with st.form(f"wa_draft_{mid}"):
-                title=st.text_input("عنوان عام *",max_chars=120)
-                typ=st.selectbox("نوع العقار",list(PT),index=None)
-                operation=st.selectbox("بيع أم إيجار",list(TT),index=None)
-                area=st.selectbox("الحي",AREAS,index=None)
-                price=st.number_input("السعر بالدينار *",min_value=1,value=None,step=500)
-                sqm=st.number_input("المساحة م²",min_value=0.0,value=0.0,step=5.0)
-                desc=st.text_area("وصف عام محرر (بدون رقم هاتف أو عنوان خاص)",max_chars=4000)
-                owner=st.text_input("اسم المالك الخاص *",max_chars=120)
-                phone=st.text_input("هاتف المالك الخاص *",max_chars=25)
-                address=st.text_input("العنوان التفصيلي الخاص",max_chars=500)
-                consent=st.checkbox("تحققت من إذن المالك ومن أن الحقول العامة لا تحتوي على معلومات خاصة.")
-                create=st.form_submit_button("إنشاء مسودة للمراجعة",use_container_width=True)
-            if create:
-                if not all((typ, operation, area, price)) or not consent or not title.strip() or not owner.strip() or not phone.strip():
-                    st.warning("أكمل البيانات وأكد إذن المالك.")
-                    continue
-                try:
-                    sb.rpc("create_whatsapp_draft",{"p_message_id":mid,"p_title":title.strip(),
-                        "p_property_type":PT[typ],"p_transaction_type":TT[operation],"p_neighborhood":area,
-                        "p_price_jod":price,"p_owner_name":owner.strip(),"p_owner_phone":phone.strip(),
-                        "p_permission_confirmed":consent,"p_description":desc or None,
-                        "p_area_sqm":sqm or None,"p_address_private":address or None}).execute()
-                    st.success("حُفظت المسودة قيد المراجعة، ولم تُنشر.")
-                    st.rerun()
-                except Exception:
-                    st.error("تعذر حفظ المسودة. تحقق من البيانات وحالة الرسالة.")
+    if not selected:
+        return
+    st.caption(f"مسودة واحدة من {len(selected)} رسالة محددة. لا تُنسخ بيانات المصدر.")
+    with st.form("wa_draft_" + "_".join(selected)):
+        title=st.text_input("عنوان عام *",max_chars=120)
+        typ=st.selectbox("نوع العقار",list(PT),index=None)
+        operation=st.selectbox("بيع أم إيجار",list(TT),index=None)
+        area=st.selectbox("الحي",AREAS,index=None)
+        price=st.number_input("السعر بالدينار *",min_value=1,value=None,step=500)
+        sqm=st.number_input("المساحة م²",min_value=0.0,value=0.0,step=5.0)
+        desc=st.text_area("وصف عام محرر (بدون رقم هاتف أو عنوان خاص)",max_chars=4000)
+        owner=st.text_input("اسم المالك الخاص *",max_chars=120)
+        phone=st.text_input("هاتف المالك الخاص *",max_chars=25)
+        address=st.text_input("العنوان التفصيلي الخاص",max_chars=500)
+        kinds = {"كتابي":"written", "شفهي":"verbal", "موثّق بمستند":"documented"}
+        kind = st.selectbox("نوع إذن المالك الخاص", list(kinds), index=None)
+        consent=st.checkbox("تحققت من إذن المالك ومن أن الحقول العامة لا تحتوي على معلومات خاصة.")
+        create=st.form_submit_button("إنشاء مسودة للمراجعة",use_container_width=True)
+    if create:
+        if not all((typ, operation, area, price, kind)) or not consent or not title.strip() or not owner.strip() or not phone.strip():
+            st.warning("أكمل البيانات وأكد إذن المالك.")
+            return
+        try:
+            sb.rpc("create_whatsapp_draft",{"p_messages":selected,
+                "p_group_confirmed":True,"p_consent_kind":kinds[kind],"p_title":title.strip(),
+                "p_property_type":PT[typ],"p_transaction_type":TT[operation],"p_neighborhood":area,
+                "p_price_jod":price,"p_owner_name":owner.strip(),"p_owner_phone":phone.strip(),
+                "p_permission_confirmed":consent,"p_description":desc or None,
+                "p_area_sqm":sqm or None,"p_address_private":address or None}).execute()
+            st.success("حُفظت المسودة قيد المراجعة، ولم تُنشر.")
+            st.rerun()
+        except Exception:
+            st.error("تعذر حفظ المسودة. تحقق من البيانات وحالة الرسالة.")
+
 
 
 def publication_panel(sb, properties):

@@ -16,9 +16,15 @@ $guard$;
 -- Keep a tombstone even if a linked property is deleted. Do not store message text.
 create table private.whatsapp_draft_links (
   message_id uuid primary key,
-  property_id uuid unique references public.properties(id) on delete set null,
+  property_id uuid references public.properties(id) on delete set null,
+  group_id uuid not null,
+  request_digest bytea not null,
+  media_digest bytea unique,
+  reviewed_by uuid not null default auth.uid(),
+  consent_kind text not null check (consent_kind in ('written','verbal','documented')),
   created_at timestamptz not null default now()
 );
+create index draft_group_idx on private.whatsapp_draft_links(group_id);
 alter table private.whatsapp_draft_links enable row level security;
 revoke all on private.whatsapp_draft_links from public, anon, authenticated, service_role;
 grant select, insert on private.whatsapp_draft_links to authenticated;
@@ -30,7 +36,9 @@ create policy draft_link_insert on private.whatsapp_draft_links for insert to au
 -- Manager explicitly reviews consent and types PUBLIC fields; never copy inbox text,
 -- raw payload, sender ID, or media into the public listing automatically.
 create function public.create_whatsapp_draft(
-  p_message_id uuid,
+  p_messages uuid[],
+  p_group_confirmed boolean,
+  p_consent_kind text,
   p_title text,
   p_property_type text,
   p_transaction_type text,
@@ -46,30 +54,28 @@ create function public.create_whatsapp_draft(
 language plpgsql security invoker set search_path = ''
 as $$
 declare
-  msg public.whatsapp_messages%rowtype;
-  linked uuid;
+  ids uuid[];
+  n int := cardinality(p_messages);
+  affected int;
+  fingerprint bytea;
+  prior private.whatsapp_draft_links%rowtype;
   draft uuid;
 begin
-  if auth.uid() is null or not private.is_admin() then
+  if auth.uid() is null or private.is_admin() is not true
+     or not exists(select 1 from public.admin_users where user_id=auth.uid() and active is true) then
     raise exception 'Manager required' using errcode='42501';
   end if;
   if p_permission_confirmed is distinct from true then
     raise exception 'Owner permission must be confirmed' using errcode='22023';
   end if;
-  -- Serialize conversions for one stored message. Original source is immutable.
-  select * into msg from public.whatsapp_messages where id=p_message_id for update;
-  if not found or msg.source_account_id is null then
-    raise exception 'Incoming provider message not found' using errcode='22023';
+  if p_group_confirmed is not true or p_consent_kind is null
+     or p_consent_kind not in ('written','verbal','documented')
+     or n is null or n not between 1 and 20 or array_ndims(p_messages)<>1 then
+    raise exception 'Invalid group or consent' using errcode='22023';
   end if;
-  select property_id into linked from private.whatsapp_draft_links where message_id=p_message_id;
-  if found then
-    if linked is null then
-      raise exception 'Previous draft was removed; review separately' using errcode='23505';
-    end if;
-    return linked;
-  end if;
-  if msg.property_id is not null or msg.processing_status not in ('received','processing','failed') then
-    raise exception 'Message already resolved' using errcode='23505';
+  select array_agg(distinct x order by x) into ids from unnest(p_messages) x where x is not null;
+  if cardinality(ids) is distinct from n then
+    raise exception 'Duplicate or missing source' using errcode='22023';
   end if;
   if p_title is null or pg_catalog.char_length(pg_catalog.btrim(p_title)) not between 1 and 120
      or p_property_type is null or p_property_type not in ('land','apartment','shop')
@@ -83,6 +89,25 @@ begin
      or pg_catalog.char_length(coalesce(p_description,''))>4000
      or pg_catalog.char_length(coalesce(p_address_private,''))>500
   then raise exception 'Invalid reviewed listing details' using errcode='22023'; end if;
+  fingerprint:=sha256(convert_to(jsonb_build_array(p_title,p_property_type,p_transaction_type,
+    p_neighborhood,p_price_jod,p_owner_name,p_owner_phone,p_description,p_area_sqm,
+    p_address_private,p_consent_kind)::text,'UTF8'));
+  -- Lock before consulting the durable links, always in UUID order.
+  perform id from public.whatsapp_messages where id=any(ids) order by id for update;
+  get diagnostics affected=row_count;
+  if affected<>n then raise exception 'Missing source' using errcode='22023'; end if;
+  select * into prior from private.whatsapp_draft_links where message_id=any(ids) limit 1;
+  if found then
+    if prior.property_id is null or prior.request_digest<>fingerprint
+       or ids is distinct from (select array_agg(message_id order by message_id)
+         from private.whatsapp_draft_links where group_id=prior.group_id) then
+      raise exception 'Conflicting or removed draft' using errcode='23505';
+    end if;
+    return prior.property_id;
+  end if;
+  -- Installed by whatsapp_media_review.sql in the same isolated replay.
+  -- Revalidate the entire selection inside this transaction. No transcript is copied.
+  perform public.preview_wa_audio(ids,p_group_confirmed);
   insert into public.properties
     (title,property_type,transaction_type,region,neighborhood,price_jod,owner_contact_name,
       owner_contact_phone,description,area_sqm,address_private,status,submission_source)
@@ -91,15 +116,23 @@ begin
       pg_catalog.btrim(p_owner_phone),nullif(pg_catalog.btrim(p_description),''),
       p_area_sqm,nullif(pg_catalog.btrim(p_address_private),''),'pending','whatsapp')
     returning id into draft;
-  insert into private.whatsapp_draft_links(message_id,property_id) values(p_message_id,draft);
+  insert into private.whatsapp_draft_links(message_id,property_id,group_id,request_digest,consent_kind,media_digest)
+    select id,draft,draft,fingerprint,p_consent_kind,
+      case when source_media_id is not null then sha256(convert_to(jsonb_build_array(
+        source_account_id,source_phone_number_id,sender_phone,source_media_id)::text,'UTF8')) end
+    from public.whatsapp_messages where id=any(ids) order by id;
+  get diagnostics affected=row_count;
+  if affected<>n then raise exception 'Incomplete linkage'; end if;
   update public.whatsapp_messages set property_id=draft,processing_status='processed',
-    processed_at=pg_catalog.now(),processing_error=null where id=p_message_id;
+    processed_at=pg_catalog.now(),processing_error=null where id=any(ids) and property_id is null and processing_status in ('received','processing','failed');
+  get diagnostics affected=row_count;
+  if affected<>n then raise exception 'Incomplete conversion'; end if;
   return draft;
 end;
 $$;
-revoke all on function public.create_whatsapp_draft(uuid,text,text,text,text,numeric,text,text,boolean,text,numeric,text)
+revoke all on function public.create_whatsapp_draft(uuid[],boolean,text,text,text,text,text,numeric,text,text,boolean,text,numeric,text)
   from public, anon, authenticated, service_role;
-grant execute on function public.create_whatsapp_draft(uuid,text,text,text,text,numeric,text,text,boolean,text,numeric,text)
+grant execute on function public.create_whatsapp_draft(uuid[],boolean,text,text,text,text,text,numeric,text,text,boolean,text,numeric,text)
   to authenticated;
 
 -- No payloads, contact details or recipients in this queue. A future authorized
