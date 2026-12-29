@@ -302,3 +302,51 @@ def exercise_media(anon, server, sessions, item, container):
         require(submit(group)[0] == 409, "Deleted draft recreated")
     require(request(manager, [unused]) == (200, []), "Tombstone consumed new source")
     print("PASS: concurrent partial overlap, untouched loser, permanent group tombstones", flush=True)
+
+    # Independent direct rental and reviewed WhatsApp sale.
+    rental = str(uuid4())
+    direct = {"id": rental, "property_type":"villa", "transaction_type":"rent", "title":"فيلا للإيجار",
+              "region":"العقبة", "neighborhood":"الكرامة", "price_jod":750, "area_sqm":280,
+              "bedrooms":4, "bathrooms":3, "owner_contact_name":"مالك خاص",
+              "owner_contact_phone":"0000000006", "address_private":"عنوان خاص"}
+    require(anon.rest("POST", "properties", body=direct, prefer="return=minimal")[0] in (200,201,204),
+            "Direct villa submission")
+    buyer = {"buyer_name":"طلب خاص", "buyer_phone":"0000000009", "property_type":"villa",
+             "transaction_type":"rent", "budget_max_jod":800}
+    require(anon.rest("POST","buyer_requests",body=buyer,prefer="return=minimal")[0] in (200,201,204),
+            "Villa buyer submission")
+    villa_ids = [source("", "text", "فيلا للبيع في الكرامة"), source("", "text", "180000 JOD")]
+    code, villa_rows = manager.rest("GET", "whatsapp_messages", {
+        "select":"id,source_account_id,source_phone_number_id,sender_phone,message_text,source_kind,processing_status,property_id",
+        "id":"in.(" + ",".join(villa_ids) + ")"})
+    require(code == 200 and len(villa_rows)==2, "Missing villa group")
+    def villa_preview(selected):
+        status, lines = request(manager, selected)
+        require(status == 200 and lines == [], "Villa selection failed")
+        return lines
+    suggestion, operation, _ = selected_preview(villa_rows, manager=True, confirmed=True, load=villa_preview)
+    require((suggestion.property_type, operation, suggestion.price_jod) == ("villa", "بيع", 180000),
+            "Villa preview misclassified")
+    code, sale = submit(villa_ids, p_title="فيلا للبيع", p_property_type="villa", p_price_jod=180000)
+    require(code == 200, f"WhatsApp villa rejected ({code})")
+    def villas(kind):
+        code, result = anon.rest("GET", "published_properties",
+            {"property_type":"eq.villa", "transaction_type":"eq."+kind,"select":"*"})
+        require(code == 200, "Villa filter failed")
+        return result
+    for api in (anon, sessions["inactive"], sessions["ordinary"]):
+        for ident in (sale, rental):
+            api.rest("PATCH", "properties", {"id":"eq."+ident}, {"status":"approved"}, prefer="return=minimal")
+            code, result = api.rest("GET", "properties", {"id":"eq."+ident,"select":"owner_contact_phone"})
+            require(code in (401,403) or (code==200 and result==[]), "Villa private record exposed")
+    require(not villas("rent") and not villas("sale"), "Villa approval bypass")
+    for ident, kind, price in ((sale,"sale",180000),(rental,"rent",750)):
+        code, _ = manager.rest("PATCH","properties",{"id":"eq."+ident,"status":"eq.pending"},
+                               {"status":"approved"}, prefer="return=minimal")
+        rows = villas(kind)
+        require(code in (200,204) and len(rows)==1 and rows[0]["id"]==ident and rows[0]["price_jod"]==price
+                and not any(k in str(rows) for k in ("owner_contact", "address_private", "مالك خاص",
+                                                     "عنوان خاص", "0000000006", "0000000003", *villa_ids)),
+                "Villa filtering or privacy failed")
+    require(len(villas("sale"))==1 and villas("rent")[0]["bedrooms"]==4, "Villa data mixed")
+    print("PASS: direct villa rental, WhatsApp sale group, buyer request, manager-only approval and private fields", flush=True)

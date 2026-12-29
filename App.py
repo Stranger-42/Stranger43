@@ -62,7 +62,7 @@ def client_for_session() -> Client | None:
 
 
 def money(value, rent=False):
-    try: return f"{float(value):,.0f} د.أ" + (" / شهر" if rent else "")
+    try: return f"{float(value):,.0f} د.أ" + (" (مدة الإيجار تُحدّد بالتواصل)" if rent else "")
     except (TypeError, ValueError): return "السعر عند التواصل"
 
 
@@ -109,7 +109,7 @@ def admin_login(sb):
                 except Exception: st.error("تعذر الدخول. تحقق من بيانات الحساب وتأكيد البريد.")
 
 
-def signed_image(sb, bucket, path, seconds=3600):
+def signed_image(sb, bucket, path, seconds=120):
     try:
         result=sb.storage.from_(bucket).create_signed_url(path,seconds)
         return result.get("signedURL") or result.get("signedUrl")
@@ -144,23 +144,27 @@ def public_page(sb):
         if st.button("عرض جميع العقارات", key="clear_listing_link"):
             st.query_params.pop("listing", None)
             st.rerun()
-    try:
-        query = sb.table("published_properties").select("*").order("published_at",desc=True)
-        if raw_listing:
-            rows = query.eq("id", selected_listing).limit(1).execute().data or [] if selected_listing else []
-        else:
-            rows = query.limit(200).execute().data or []
-    except Exception as e:
-        st.error(f"تعذر تحميل العقارات: {e}"); rows=[]
-    if raw_listing and not rows:
-        st.info("هذا العقار غير متاح للعامة حالياً.")
     c1,c2,c3=st.columns(3)
     with c1: q=st.text_input("بحث بالكلمات")
     with c2: typ=st.selectbox("نوع العقار",["الكل"]+list(PT))
     with c3: area=st.selectbox("المنطقة",["كل العقبة"]+AREAS)
     c4,c5=st.columns(2)
     with c4: trans=st.selectbox("العملية",["الكل"]+list(TT))
-    with c5: max_price=st.number_input("أعلى سعر (0 = دون حد)",min_value=0,value=0,step=500)
+    with c5: max_price=st.number_input("أعلى مبلغ بالدينار (0 = دون حد)",min_value=0,value=0,step=100, disabled=trans=="الكل",key=f"price_{trans}")
+    try:
+        query = sb.table("published_properties").select("*").order("published_at",desc=True)
+        if raw_listing:
+            rows = query.eq("id", selected_listing).limit(1).execute().data or [] if selected_listing else []
+        else:
+            if typ != "الكل": query = query.eq("property_type", PT[typ])
+            if trans != "الكل": query = query.eq("transaction_type", TT[trans])
+            if area != "كل العقبة": query = query.eq("neighborhood", area)
+            if max_price and trans != "الكل": query = query.lte("price_jod", max_price)
+            rows = query.limit(200).execute().data or []
+    except Exception as e:
+        st.error(f"تعذر تحميل العقارات: {e}"); rows=[]
+    if raw_listing and not rows:
+        st.info("هذا العقار غير متاح للعامة حالياً.")
     rows=[p for p in rows if (typ=="الكل" or p["property_type"]==PT[typ]) and (trans=="الكل" or p["transaction_type"]==TT[trans]) and (area=="كل العقبة" or p.get("neighborhood")==area) and (not max_price or float(p["price_jod"])<=max_price) and (not q.strip() or q.strip().lower() in (str(p.get("title",""))+str(p.get("description",""))+str(p.get("neighborhood",""))).lower())]
     st.caption(f"عدد النتائج: {len(rows)}")
     for p in rows:
@@ -175,6 +179,7 @@ def public_page(sb):
             meta=[]
             if p.get("area_sqm"): meta.append(f"المساحة {p['area_sqm']} م²")
             if p.get("bedrooms"): meta.append(f"غرف النوم {p['bedrooms']}")
+            if p.get("bathrooms"): meta.append(f"الحمامات {p['bathrooms']}")
             if p.get("floor"): meta.append(f"الطابق {p['floor']}")
             if meta: st.caption(" | ".join(meta))
             st.write(p.get("description") or "لا توجد تفاصيل إضافية.")
@@ -213,7 +218,7 @@ def listing_form(sb):
             typ=st.selectbox("نوع العقار",list(PT))
             trans=st.selectbox("بيع أم إيجار؟",list(TT))
             area=st.selectbox("المنطقة / الحي",AREAS)
-            price=st.number_input("السعر بالدينار *",min_value=1,value=50000,step=500)
+            price=st.number_input("السعر بالدينار *",min_value=1,value=None,step=100)
             sqm=st.number_input("المساحة م²",min_value=0.0,value=0.0,step=5.0)
         with b:
             rooms=st.number_input("غرف النوم",0,30,0)
@@ -228,8 +233,8 @@ def listing_form(sb):
         agree=st.checkbox("أؤكد أنني صاحب العقار أو مخوّل بعرضه وأن البيانات صحيحة.")
         send=st.form_submit_button("إرسال الإعلان للمراجعة",use_container_width=True)
     if send:
-        if not title.strip() or not owner.strip() or not phone.strip() or not agree:
-            st.error("أكمل العنوان واسم المالك والهاتف وأكد صحة البيانات."); return
+        if not price or not title.strip() or not owner.strip() or not phone.strip() or not agree:
+            st.error("أكمل السعر والعنوان واسم المالك والهاتف وأكد صحة البيانات."); return
         data={"title":title.strip(),"property_type":PT[typ],"transaction_type":TT[trans],"region":"العقبة","neighborhood":area,"price_jod":int(price),"area_sqm":sqm or None,"bedrooms":rooms or None,"bathrooms":baths or None,"floor":floor or None,"address_private":address or None,"owner_contact_name":owner.strip(),"owner_contact_phone":phone.strip(),"owner_contact_email":email or None,"description":desc or None}
         try: submit_listing(sb,data,files)
         except Exception as e: st.error(f"تعذر حفظ الإعلان: {e}")
@@ -377,7 +382,7 @@ def admin_page(sb):
                 st.write(p.get("description") or "")
                 imgs=sb.table("property_images").select("object_path").eq("property_id",p["id"]).execute().data or []
                 for im in imgs:
-                    url=signed_image(sb,"property-images",im["object_path"],300)
+                    url=signed_image(sb,"property-images",im["object_path"],120)
                     if url: st.image(url,width=240)
                 note=st.text_input("ملاحظة الرفض",key=f"note_{p['id']}")
                 c1,c2=st.columns(2)
@@ -415,7 +420,7 @@ def admin_page(sb):
 
 
 sb=client_for_session()
-st.markdown('<div class="hero"><h1>عقارات العقبة</h1><p>منصة متخصصة لبيع وتأجير الأراضي والشقق والمحلات داخل العقبة.</p></div>',unsafe_allow_html=True)
+st.markdown('<div class="hero"><h1>عقارات العقبة</h1><p>منصة متخصصة لبيع وتأجير الأراضي والشقق والفلل والمحلات داخل العقبة.</p></div>',unsafe_allow_html=True)
 if Path("banner.jpg").exists(): st.image("banner.jpg",use_container_width=True)
 if not sb:
     st.error("إعدادات الاتصال غير مكتملة أو غير مطابقة للبيئة المعتمدة. راجع إعدادات Secrets ودليل الإعداد؛ لم يبدأ الاتصال بقاعدة البيانات."); st.stop()

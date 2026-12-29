@@ -12,6 +12,16 @@ begin
 end;
 $guard$;
 
+-- Exercise the upgrade from the historical three-type replay without replacing rows.
+alter table public.properties add constraint properties_type_villa_check
+  check (property_type in ('land','apartment','shop','villa')) not valid;
+alter table public.buyer_requests add constraint buyer_requests_type_villa_check
+  check (property_type in ('land','apartment','shop','villa')) not valid;
+alter table public.properties validate constraint properties_type_villa_check;
+alter table public.buyer_requests validate constraint buyer_requests_type_villa_check;
+alter table public.properties drop constraint properties_property_type_check;
+alter table public.buyer_requests drop constraint buyer_requests_property_type_check;
+
 -- Private durable association prevents retries from generating multiple listings.
 -- Keep a tombstone even if a linked property is deleted. Do not store message text.
 create table private.whatsapp_draft_links (
@@ -78,7 +88,7 @@ begin
     raise exception 'Duplicate or missing source' using errcode='22023';
   end if;
   if p_title is null or pg_catalog.char_length(pg_catalog.btrim(p_title)) not between 1 and 120
-     or p_property_type is null or p_property_type not in ('land','apartment','shop')
+     or p_property_type is null or p_property_type not in ('land','apartment','shop','villa')
      or p_transaction_type is null or p_transaction_type not in ('sale','rent')
      or p_neighborhood is null or pg_catalog.char_length(pg_catalog.btrim(p_neighborhood)) not between 1 and 80
      or p_price_jod is null or not (p_price_jod > 0 and p_price_jod < 100000000000)

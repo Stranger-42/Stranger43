@@ -30,7 +30,9 @@ def _choices(labels):
 
 
 _AREAS = _choices(AREAS)
-_TYPES = _choices([*PT, "ارض"])
+_TYPE_CODES = {**PT, "ارض": "land", **dict.fromkeys(
+    ("الفيلا", "فيللا", "ڤيلا", "فلة", "villa"), "villa")}
+_TYPES = _choices(_TYPE_CODES)
 _AMOUNT = re.compile(
     r"(?<![\w.,])(?P<number>[0-9][0-9,.]*)\s*"
     r"(?P<unit>(?:[أا]لف\s*)?(?:دينارا?(?: أردني)?|jod)|دونم(?:ات)?|متر مربع|م2|m2)(?!\w)"
@@ -52,14 +54,16 @@ def suggest_sources(sources):
     uncertain = set()
     for source in sources:
         line = _clean(source)
-        if re.search(r"فيلا|فيلاّت|فيلات|فلل|فيللا|ڤيلا|villa|فلة", line):
+        if re.search(r"فيلات|فلل|فيللات|villas", line) or (
+                re.search(r"فيلا|فيللا|ڤيلا|فلة|villa", line)
+                and not any(_TYPE_CODES[m.group()] == "villa" for m in _TYPES.finditer(line))):
             uncertain.add("property_type")
         for key, pattern in (("neighborhood", _AREAS), ("property_type", _TYPES)):
             for match in pattern.finditer(line):
                 if re.search(r"(?:ليس|ليست|مش|غير|بالقرب من|قرب|بجانب|مقابل|قريب من|بدون) $", line[:match.start()]):
                     uncertain.add(key)
                 label = match.group()
-                values[key].add(PT["أرض" if label == "ارض" else label] if key == "property_type" else label)
+                values[key].add(_TYPE_CODES[label] if key == "property_type" else label)
 
         for match in _AMOUNT.finditer(line):
             unit, raw = match["unit"], match["number"]

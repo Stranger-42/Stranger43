@@ -73,10 +73,19 @@ class ReviewTests(TestCase):
         self.assertIn("price_jod", check(row(), row("two", "500 JOD، 600 JOD"))[0].conflicts)
 
     def test_villa_not_reclassified(self):
-        for line in ("فيلا على أرض", "فيلا مع شقة", "فيلا للبيع"):
+        for line in ("فيلا على أرض", "فيلا مع شقة", "فلل وأرض"):
             result = check(row(text=line))[0]
             self.assertIsNone(result.property_type)
-            self.assertIn("property_type", result.ambiguous)
+            self.assertTrue("property_type" in result.ambiguous or "property_type" in result.conflicts)
+
+    def test_villa_sale_rent_and_conflicting_sources(self):
+        for name in ("فيلا", "الفيلا", "فيللا", "ڤيلا", "فلة", "Villa"):
+            item, op, _ = check(row(text=name + " للبيع في الكرامة، 180000 JOD"))
+            self.assertEqual((item.property_type, op, item.price_jod), ("villa", "بيع", 180000))
+        self.assertIsNone(check(row(text="فيلا ليست للبيع، 180000 JOD"))[0].price_jod)
+        item, op, _ = check(row(text="فيلا للإيجار، 700 JOD"))
+        self.assertEqual((item.property_type, op, item.price_jod), ("villa", "إيجار", None))
+        self.assertIn("property_type", check(row(), row("two", "فيلا"))[0].conflicts)
 
     def test_panel_denies_before_read_and_retains_only_authorized_rpcs(self):
         panel = next(n for n in ast.parse(APP.read_text()).body

@@ -39,6 +39,16 @@ class ListingShareTests(unittest.TestCase):
         self.assertIn(BASE + "?listing=" + ID, msg)
         self.assertNotIn("PRIVATE_", msg)
 
+    def test_villa_transaction_and_no_signed_images(self):
+        from aqaba_catalog import PT
+        self.assertEqual(set(PT.values()), {"land", "apartment", "shop", "villa"})
+        for op, label in (("sale", "للبيع"), ("rent", "للإيجار")):
+            msg = public_share_text({**ROW, "property_type":"villa", "transaction_type":op,
+                                     "image_url":"https://private.invalid/object"}, BASE)
+            self.assertIn("فيلا " + label, msg)
+            for private in ("PRIVATE_", "شهر", "private.invalid"):
+                self.assertNotIn(private, msg)
+
     def test_share_url_encodes_text(self):
         msg = public_share_text(ROW, BASE)
         url = urlsplit(whatsapp_share_url(msg))

@@ -2,8 +2,9 @@
 from urllib.parse import urlencode, urlsplit, urlunsplit
 from uuid import UUID
 import re
+from aqaba_catalog import PT
 
-TYPE_LABELS = {"land": "أرض", "apartment": "شقة", "shop": "محل تجاري", "villa": "فيلا"}
+TYPE_LABELS = {code: label for label, code in PT.items()}
 TRANSACTION_LABELS = {"sale": "للبيع", "rent": "للإيجار"}
 
 
@@ -50,7 +51,7 @@ def public_share_text(property_row, base_url):
     try:
         price_label = f"{float(price):,.0f} د.أ"
         if property_row.get("transaction_type") == "rent":
-            price_label += " / شهر"
+            price_label += " (مدة الإيجار تُحدّد بالتواصل)"
     except (TypeError, ValueError, OverflowError):
         price_label = "السعر عند التواصل"
     kind = TYPE_LABELS.get(property_row.get("property_type"), "عقار")

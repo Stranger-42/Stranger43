@@ -27,7 +27,7 @@ def _pricing(lines):
     sale = bool(re.search(r"(?<!\w)(?:للبيع|بيع)(?!\w)", text))
     rent = bool(re.search(r"إيجار|ايجار|تأجير|للايجار|للإيجار|أجرة", text))
     transaction = "متعارضة" if sale and rent else "بيع" if sale else "إيجار" if rent else "غير محددة"
-    if re.search(r"(?:ليس|ليست|مش|غير|لا) (?:للبيع|بيع|للإيجار|للايجار|إيجار)", text):
+    if re.search(r"(?<!\w)(?:ليس|ليست|مش|غير|لا) (?:للبيع|بيع|للإيجار|للايجار|إيجار)", text):
         transaction = "تحتاج مراجعة"
     if re.search(r"سعر المتر|للمتر|للدونم|سعر الدونم|المتر بسعر|للمتر|لكل م|/\s*(?:م|m|دونم)|كل متر|للمساحة", text):
         return transaction, "سعر وحدة مساحة", False
@@ -42,7 +42,7 @@ def _pricing(lines):
                and all(not re.search("[0-9]", part) or part in prices
                        or re.fullmatch(r"(?:المساحة *[:=]? *)?[0-9.,]+ *(?:م2|m2|متر مربع|دونم(?:ات)?)", part)
                        for part in clauses)
-               and all(word == "jod" for word in re.findall("[a-z]+", text.replace("m2", "")))
+               and all(word in ("jod", "villa") for word in re.findall("[a-z]+", text.replace("m2", "")))
                and all(re.fullmatch(
                    r"(?:(?:السعر|الثمن|سعر البيع|المطلوب)\s*[:=]?\s*)?[0-9.,]+\s*(?:[أا]لف\s*)?"
                    r"(?:jod|دينارا? أردني)", part) for part in prices))
@@ -112,5 +112,5 @@ def review_widget(st, messages, *, manager, load):
                             ("يحتاج مراجعة", result.ambiguous)):
             if keys:
                 st.text(title + " · " + "، ".join(FIELDS[k] for k in keys))
-        st.caption("تحقق يدوياً من العملة والمدة والسعر وإذن المالك. الفيلا غير مدعومة حالياً.")
+        st.caption("تحقق يدوياً من العملة والمدة والسعر وإذن المالك. عند تعدد أنواع العقارات راجع كل عقار على حدة.")
         return sorted(selected)
