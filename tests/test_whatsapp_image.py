@@ -97,3 +97,42 @@ class ImageTests(TestCase):
         self.assertEqual(SyntheticWorker(api,fetch,lambda key:None,upload).run("msg"),"pending")
         upload.assert_not_called()
         self.assertEqual(api.call.call_args.args[2]["p_action"],"fail")
+
+    def test_pixel_only_review_copy(self):
+        from whatsapp_image import review_copy
+        exif = Image.Exif()
+        exif[270] = "fixture-location"
+        exif[34853] = {1:"N",2:(1,2,3),3:"E",4:(4,5,6)}
+        info = PngImagePlugin.PngInfo()
+        info.add_text("Location","fixture-location",zip=True)
+        for fmt,mime in (("JPEG","image/jpeg"),("PNG","image/png")):
+            raw = sample(fmt,exif=exif,pnginfo=info,icc_profile=b"test-profile")
+            before = sha256(raw).digest()
+            with Image.open(BytesIO(raw)) as original:
+                self.assertIn(34853,original.getexif())
+            result = review_copy(raw,mime)
+            self.assertNotEqual(raw,result)
+            self.assertEqual(before,sha256(raw).digest())
+            with Image.open(BytesIO(result)) as image:
+                image.load()
+                self.assertEqual((image.format,image.size,image.mode),(fmt,(32,24),"RGB"))
+                self.assertFalse(image.getexif())
+                self.assertFalse(image.info)
+                self.assertGreater(image.getpixel((0,0))[2],100)
+            self.assertNotIn(b"fixture-location",result)
+            self.assertNotIn(b"test-profile",result)
+
+    def test_no_hidden_pixels_or_oversized_copy(self):
+        from whatsapp_image import review_copy
+        buf = BytesIO()
+        Image.new("RGBA",(3,2),(250,0,0,0)).save(buf,"PNG")
+        with Image.open(BytesIO(review_copy(buf.getvalue(),"image/png"))) as copy:
+            self.assertEqual(copy.getpixel((0,0)),(255,255,255))
+        with self.assertRaises(InvalidImage):
+            review_copy(buf.getvalue()[:-2],"image/png")
+        with patch("whatsapp_image.MAX_BYTES",len(buf.getvalue())), self.assertRaises(InvalidImage):
+            # A tiny palette-free grayscale input expands when rendered RGB.
+            tiny = BytesIO()
+            Image.new("1",(64,64)).save(tiny,"PNG")
+            self.assertLessEqual(len(tiny.getvalue()),len(buf.getvalue()))
+            review_copy(tiny.getvalue(),"image/png")

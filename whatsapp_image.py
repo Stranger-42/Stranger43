@@ -1,5 +1,6 @@
-"""Private fixture validation only. Child receives bytes, returns exit status only."""
+"""Bounded validation and pixel-only review copies for isolated fixtures."""
 import io
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -19,17 +20,34 @@ class InvalidImage(ValueError):
 
 
 def validate_image(data, mime):
+    _run(data, mime, False)
+
+
+def review_copy(data, mime):
+    """Worker primitive only. Caller must verify manager selection and source digest."""
+    output = _run(data, mime, True)
+    validate_image(output, mime)
+    return output
+
+
+def _run(data, mime, render):
     if not isinstance(data, bytes) or not 0 < len(data) <= MAX_BYTES or mime not in FORMATS:
         raise InvalidImage
     command = ["/usr/bin/prlimit", "--as=402653184", "--cpu=3", "--core=0", "--nofile=32",
-               "--fsize=0", "--", sys.executable, "-I", "-B", str(Path(__file__).resolve()), mime]
-    try:
-        result = subprocess.run(command, input=data, timeout=TIMEOUT, env={}, cwd="/",
-                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    except subprocess.TimeoutExpired:
-        raise TimeoutError("Image validation timeout") from None
-    if result.returncode:
-        raise InvalidImage
+               f"--fsize={MAX_BYTES+1 if render else 0}", "--", sys.executable, "-I", "-B",
+               str(Path(__file__).resolve()), mime, "render" if render else "check"]
+    with os.fdopen(os.memfd_create("review"),"w+b") as out:
+        try:
+            result = subprocess.run(command, input=data, timeout=TIMEOUT, env={}, cwd="/",
+                                    stdout=out, stderr=subprocess.DEVNULL)
+        except subprocess.TimeoutExpired:
+            raise TimeoutError("Image validation timeout") from None
+        if result.returncode:
+            raise InvalidImage
+        if render:
+            _check(0 < os.fstat(out.fileno()).st_size <= MAX_BYTES)
+            out.seek(0)
+            return out.read(MAX_BYTES)
 
 
 def _check(ok):
@@ -98,7 +116,7 @@ def _png(data):
     raise InvalidImage
 
 
-def _decode(data, mime):
+def _decode(data, mime, render=False):
     from PIL import Image, ImageFile
     Image.MAX_IMAGE_PIXELS = MAX_PIXELS
     ImageFile.LOAD_TRUNCATED_IMAGES = False
@@ -120,10 +138,27 @@ def _decode(data, mime):
             _check(len(stream.decompress(compressed, expected+1)) == expected
                    and stream.eof and not stream.unused_data)
         image.load()
+        if render:
+            # Composite transparency so invisible RGB cannot reappear in the copy.
+            pixels = Image.new("RGB", image.size, "white")
+            rgba = image.convert("RGBA")
+            pixels.paste(rgba, mask=rgba.getchannel("A"))
+            rgba.close()
+            encoded = io.BytesIO()
+            pixels.save(encoded, format=fmt, quality=88)
+            pixels.close()
+            output = encoded.getvalue()
+            if fmt == "JPEG":
+                output = _jpeg(output)  # remove encoder APP0 as well
+            else:
+                _check(_png(output)[0] == output)
+            _check(0 < len(output) <= MAX_BYTES)
+            sys.stdout.buffer.write(output)
+            sys.stdout.buffer.flush()
 
 
 if __name__ == "__main__":
     try:
-        _decode(sys.stdin.buffer.read(MAX_BYTES+1),sys.argv[1])
+        _decode(sys.stdin.buffer.read(MAX_BYTES+1),sys.argv[1],sys.argv[2]=="render")
     except Exception:
         sys.exit(1)

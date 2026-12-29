@@ -8,6 +8,7 @@ from base64 import b64decode
 from staging_smoke import PNG, require, review_fixture
 
 from local_webhook_flow import SCOPE
+from local_image_copy import exercise_copy
 from whatsapp_image import InvalidImage, validate_image
 from whatsapp_audio import FixtureSpeech, transcribe_fixture
 from whatsapp_media import Download, Source, _read
@@ -69,6 +70,10 @@ class SyntheticWorker:
 
 
 def exercise_media(anon, server, sessions, item, container, received, media):
+    import zlib
+    marker = b"tEXtComment\x00private-fixture"
+    tagged = PNG[:33] + (len(marker)-4).to_bytes(4,"big") + marker + zlib.crc32(marker).to_bytes(4,"big") + PNG[33:]
+
     def source(media, kind="image", text="", **extra):
         msg = {**item, "message_id": "wamid." + uuid4().hex, "kind": kind, "media_id": media, "text": text, **extra}
         status, count = server.call("POST", "/rest/v1/rpc/store_whatsapp_intake", {"p_messages": [msg]})
@@ -98,7 +103,7 @@ def exercise_media(anon, server, sessions, item, container, received, media):
 
     def fetch(src):
         downloads.append(True)
-        return Download(src, "image/png", len(PNG), sha256(PNG).hexdigest(), (PNG,))
+        return Download(src, "image/png", len(tagged), sha256(tagged).hexdigest(), (tagged,))
 
     def upload(key, data, mime):
         code, _ = server.call("POST", endpoint + key, data, binary=True, mime=mime)
@@ -113,7 +118,7 @@ def exercise_media(anon, server, sessions, item, container, received, media):
     require(run(replay) == "complete" and run(mid) == "duplicate", "Restart replay failed")
     require(len(downloads) == len(uploads) == 1, "Repeated media transfer")
     key = uploads[0]
-    require(key.endswith("/" + sha256(PNG).hexdigest()) and media not in key, "Invalid path")
+    require(key.endswith("/" + sha256(tagged).hexdigest()) and media not in key, "Invalid path")
     for api in users:
         status, _ = api.call("GET", endpoint + key, raw_response=True)
         require(status in (400, 401, 403, 404), "Object leaked")
@@ -282,7 +287,7 @@ def exercise_media(anon, server, sessions, item, container, received, media):
     code, pending = manager.rest("GET", "properties", query)
     require(code == 200 and pending[0]["status"] == "pending", "Draft not pending")
     require(anon.rest("GET", "published_properties", query) == (200, []), "Premature publication")
-    review_fixture(manager, pid)
+    exercise_copy(anon,server,sessions,container,pid,mid,replay,pending[0]["updated_at"],tagged,read)
     code, public = anon.rest("GET", "published_properties", query)
     require(code == 200 and len(public) == 1 and public[0]["description"] == "وصف معتمد"
             and public[0]["status"] == "approved" and not any(marker in str(public) for marker in

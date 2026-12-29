@@ -13,10 +13,12 @@ on:
       - 'scripts/notice_simulator.py'
       - 'supabase/changes/notification_consent_review.sql'
       - 'scripts/local_media_flow.py'
+      - 'scripts/local_image_copy.py'
       - 'scripts/local_webhook_flow.py'
       - 'whatsapp_*.py'
       - 'requirements-media.txt'
       - 'supabase/changes/whatsapp_media_review.sql'
+      - 'supabase/changes/wa_image_copy_review.sql'
       - 'supabase/changes/reviewed_publication_review.sql'
       - 'scripts/staging_smoke.py'
       - 'supabase/changes/isolated_staging_replay_review.sql'
@@ -79,6 +81,7 @@ jobs:
           docker exec -i "$db" psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 < supabase/changes/whatsapp_intake_review.sql
           docker exec -i -e PGOPTIONS='-c aqaba.isolated_ci=yes' "$db" psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 < supabase/changes/reviewed_publication_review.sql
           docker exec -i -e PGOPTIONS='-c aqaba.isolated_ci=yes' "$db" psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 < supabase/changes/whatsapp_media_review.sql
+          docker exec -i -e PGOPTIONS='-c aqaba.isolated_ci=yes' "$db" psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 < supabase/changes/wa_image_copy_review.sql
           docker exec -i -e PGOPTIONS='-c aqaba.isolated_ci=yes' "$db" psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 < supabase/changes/notification_consent_review.sql
           docker exec "$db" psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 -c "notify pgrst, 'reload schema';"
           echo "PASS: full replay and inbox RPC"
