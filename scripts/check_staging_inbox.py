@@ -64,3 +64,107 @@ copy public.whatsapp_messages ({cols}) from stdin;
 commit;""")
 assert run(service + rpc).strip() == "1" and run(export) == snapshot
 print("PASS: staging synthetic intake snapshot restored and replay deduplicated")
+
+# Disposable role proof only. SET ROLE tests authorization, not login or TLS.
+# All DDL and synthetic writes disappear together, including on psql failure.
+proof = """
+begin;
+do $$begin
+  if inet_client_addr() is not null or current_database()<>'postgres'
+     or not exists(select from public.whatsapp_messages where wa_message_id='fixture')
+  then raise exception 'Disposable socket required'; end if;
+end$$;
+create role ci_wa_writer nologin noinherit;
+create role ci_wa_owner nologin noinherit;
+grant ci_wa_owner, ci_wa_writer to postgres;
+create schema ci_intake;
+revoke all on schema ci_intake from public,anon,authenticated,service_role;
+grant usage on schema ci_intake to ci_wa_writer;
+grant usage,create on schema ci_intake to ci_wa_owner;
+grant usage on schema public to ci_wa_owner;
+create table private.ci_unrelated (payload text);
+revoke all on private.ci_unrelated from public,ci_wa_writer,ci_wa_owner;
+grant select (source_digest,wa_message_id), insert
+  (wa_message_id,sender_phone,message_text,media_metadata,raw_payload,processing_status,
+   source_account_id,source_phone_number_id,source_timestamp,source_kind,source_media_id,source_digest)
+  on public.whatsapp_messages to ci_wa_owner;
+create policy ci_insert on public.whatsapp_messages for insert to ci_wa_owner
+  with check (source_kind='text');
+create policy ci_digest on public.whatsapp_messages for select to ci_wa_owner
+  using (source_kind='text');
+
+-- Keep the actual trigger and RPC, substitute the effective definer identity only.
+do $$declare src text;
+begin
+  src:=pg_get_functiondef('private.protect_whatsapp_source()'::regprocedure);
+  if strpos(src,'current_user <> ''service_role''')=0 then raise exception 'Trigger drift'; end if;
+  execute replace(src,'current_user <> ''service_role''','current_user <> ''ci_wa_owner''');
+end$$;
+alter function public.store_whatsapp_intake(jsonb) set schema ci_intake;
+alter function ci_intake.store_whatsapp_intake(jsonb) security definer;
+alter function ci_intake.store_whatsapp_intake(jsonb) set search_path=pg_catalog,pg_temp;
+revoke all on function ci_intake.store_whatsapp_intake(jsonb)
+  from public,anon,authenticated,service_role;
+grant execute on function ci_intake.store_whatsapp_intake(jsonb) to ci_wa_writer;
+alter function ci_intake.store_whatsapp_intake(jsonb) owner to ci_wa_owner;
+revoke create on schema ci_intake from ci_wa_owner;
+
+do $$declare r text;
+begin
+  foreach r in array array['ci_wa_writer','ci_wa_owner'] loop
+    if exists(select from pg_roles where rolname=r and
+        (rolsuper or rolcanlogin or rolcreaterole or rolcreatedb or rolbypassrls or rolreplication))
+       or exists(select from pg_auth_members where member=to_regrole(r))
+       or has_column_privilege(r,'public.whatsapp_messages','message_text','select')
+       or has_schema_privilege(r,'ci_intake','create')
+    then raise exception 'Excess role privileges'; end if;
+  end loop;
+  foreach r in array array['anon','authenticated','service_role'] loop
+    if has_function_privilege(r,'ci_intake.store_whatsapp_intake(jsonb)','execute')
+       or has_schema_privilege(r,'ci_intake','usage')
+       or pg_has_role(r,'ci_wa_writer','member') or pg_has_role(r,'ci_wa_owner','member')
+    then raise exception 'Unexpected caller'; end if;
+  end loop;
+end$$;
+
+set local role ci_wa_writer;
+do $$declare q text; msg jsonb := $batch$@BATCH@$batch$;
+begin
+  if current_user<>'ci_wa_writer' or
+     has_any_column_privilege(current_user,'public.whatsapp_messages','select,insert,update,references')
+     or has_table_privilege(current_user,'public.whatsapp_messages','delete,truncate,trigger')
+  then raise exception 'Direct grant'; end if;
+  foreach q in array array[
+    'select source_digest from public.whatsapp_messages',
+    'insert into public.whatsapp_messages default values',
+    'update public.whatsapp_messages set message_text=null',
+    'delete from public.whatsapp_messages',
+    'select * from private.ci_unrelated',
+    'update private.ci_unrelated set payload=null',
+    'delete from private.ci_unrelated'
+  ] loop
+    begin
+      execute q;
+      raise exception 'Direct access unexpectedly allowed';
+    exception when insufficient_privilege then null;
+    end;
+  end loop;
+  if ci_intake.store_whatsapp_intake(msg) is distinct from 1 then raise exception 'Insert'; end if;
+  if ci_intake.store_whatsapp_intake(msg) is distinct from 1 then raise exception 'Replay'; end if;
+  begin
+    perform ci_intake.store_whatsapp_intake(jsonb_set(msg,'{0,text}',to_jsonb('changed'::text)));
+    raise exception 'Conflict accepted';
+  exception when unique_violation then null;
+  end;
+end$$;
+reset role;
+do $$begin
+  if (select count(*) from public.whatsapp_messages where wa_message_id='writer-proof')<>1
+  then raise exception 'Duplicate or missing proof'; end if;
+end$$;
+rollback;
+"""
+batch = rpc.split("'")[1].replace("fixture", "writer-proof")
+run(proof.replace("@BATCH@", batch))
+assert run(export) == snapshot
+print("PASS: dedicated writer RPC only, denied direct access and membership, replay, conflict and rollback")
