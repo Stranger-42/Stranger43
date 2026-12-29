@@ -13,6 +13,7 @@ import uuid
 
 from staging_smoke import API, exercise, require
 from local_review_flow import exercise_review
+from local_media_flow import exercise_media
 
 
 def claim_role(key):
@@ -126,6 +127,7 @@ def run():
     require(status == 200 and rows == [], "Failed batch did not roll back")
     print("PASS: real PostgREST WhatsApp RPC authorization, concurrent replay, privacy and atomic rollback", flush=True)
     exercise_review(anon, server, sessions, records[0]["id"])
+    exercise_media(anon, server, sessions, item)
     print("PASS: isolated Supabase Auth + REST + Storage integration", flush=True)
 
 

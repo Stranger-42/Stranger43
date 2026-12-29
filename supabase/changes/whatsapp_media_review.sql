@@ -1,0 +1,87 @@
+-- Disposable Supabase CI only. No production migration.
+begin;
+do $$
+begin
+  if current_setting('aqaba.isolated_ci',true) is distinct from 'yes'
+     or inet_client_addr() is not null
+     or to_regclass('public.publication_jobs') is null then
+    raise exception 'Requires isolated replay' using errcode='42501';
+  end if;
+end $$;
+
+insert into storage.buckets(id,name,public,file_size_limit,allowed_mime_types)
+values ('wa-private-media','wa-private-media',false,16777216,array['image/png','image/jpeg','audio/ogg']);
+-- Restrict even if another permissive policy is added later.
+create policy wa_private_media_only on storage.objects as restrictive for all to anon, authenticated
+using (bucket_id <> 'wa-private-media') with check (bucket_id <> 'wa-private-media');
+
+create table private.wa_media_jobs (
+  id uuid primary key default gen_random_uuid(),
+  original_id uuid not null references public.whatsapp_messages(id) on delete restrict,
+  account text not null, phone text not null, sender text not null, media text not null,
+  kind text not null check(kind in ('image','audio')),
+  unique(account,phone,sender,media),
+  state text not null default 'pending' check(state in ('pending','working','failed','complete')),
+  attempts int not null default 0 check(attempts between 0 and 3),
+  lease uuid, deadline timestamptz,
+  digest text check(digest ~ '^[a-f0-9]{64}$'),
+  object_key text generated always as ('v1/' || id::text || '/' || digest) stored,
+  check ((state='working') = (lease is not null and deadline is not null)),
+  check (state <> 'complete' or digest is not null)
+);
+alter table private.wa_media_jobs enable row level security;
+revoke all on private.wa_media_jobs from public, anon, authenticated, service_role;
+
+-- Only this routine mutates jobs. Identity comes from the immutable inbox,
+-- never from the worker. A lost lease cannot complete a newer attempt.
+create function public.wa_media_step(p_message uuid, p_action text,
+  p_lease uuid default null, p_digest text default null)
+returns jsonb language plpgsql security definer set search_path='' as $$
+declare
+  m public.whatsapp_messages%rowtype;
+  j private.wa_media_jobs%rowtype;
+begin
+  if not exists(select 1 from storage.buckets where id='wa-private-media' and public is false) then
+    raise exception 'Private storage unavailable';
+  end if;
+  select * into strict m from public.whatsapp_messages where id=p_message
+    and source_kind in ('image','audio') and source_media_id is not null;
+  if p_action='claim' then
+    insert into private.wa_media_jobs(original_id,account,phone,sender,media,kind)
+    values (m.id,m.source_account_id,m.source_phone_number_id,m.sender_phone,m.source_media_id,m.source_kind)
+    on conflict(account,phone,sender,media) do nothing;
+  end if;
+  select * into strict j from private.wa_media_jobs
+    where (account,phone,sender,media)=(m.source_account_id,m.source_phone_number_id,m.sender_phone,m.source_media_id)
+    for update;
+  if j.kind<>m.source_kind then raise exception 'Conflicting kind'; end if;
+  if p_action='claim' then
+    if j.state='complete' then return '{"status":"duplicate"}'; end if;
+    if j.state='working' and j.deadline>clock_timestamp() then return '{"status":"busy"}'; end if;
+    if j.attempts>=3 then
+      update private.wa_media_jobs set state='failed',lease=null,deadline=null where id=j.id;
+      return '{"status":"failed"}';
+    end if;
+    update private.wa_media_jobs set attempts=attempts+1,state='working',
+      lease=gen_random_uuid(),deadline=clock_timestamp()+interval '5 minutes'
+      where id=j.id returning * into j;
+  elsif j.state<>'working' or j.lease is distinct from p_lease or j.deadline<=clock_timestamp() then
+    raise exception 'Invalid lease';
+  elsif p_action='prepare' and p_digest is not null then
+    if j.digest is not null and j.digest<>p_digest then raise exception 'Content changed'; end if;
+    update private.wa_media_jobs set digest=p_digest where id=j.id returning * into j;
+  elsif p_action='fail' then
+    update private.wa_media_jobs set state=case when attempts>=3 then 'failed' else 'pending' end,
+      lease=null,deadline=null where id=j.id returning * into j;
+  elsif p_action='complete' and j.digest=p_digest and exists (
+    select 1 from storage.objects where bucket_id='wa-private-media' and name=j.object_key
+  ) then
+    update private.wa_media_jobs set state='complete',lease=null,deadline=null where id=j.id returning * into j;
+  else
+    raise exception 'Invalid transition or missing object';
+  end if;
+  return jsonb_build_object('status',j.state,'lease',j.lease,'key',j.object_key,'sha256',j.digest,'attempt',j.attempts);
+end $$;
+revoke all on function public.wa_media_step(uuid,text,uuid,text) from public,anon,authenticated;
+grant execute on function public.wa_media_step(uuid,text,uuid,text) to service_role;
+commit;

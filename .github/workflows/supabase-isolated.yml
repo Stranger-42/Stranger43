@@ -8,6 +8,8 @@ on:
       - '.github/workflows/supabase-isolated.yml'
       - 'scripts/local_supabase_smoke.py'
       - 'scripts/local_review_flow.py'
+      - 'scripts/local_media_flow.py'
+      - 'supabase/changes/whatsapp_media_review.sql'
       - 'supabase/changes/reviewed_publication_review.sql'
       - 'scripts/staging_smoke.py'
       - 'supabase/changes/isolated_staging_replay_review.sql'
@@ -60,6 +62,7 @@ jobs:
           docker exec -i -e PGOPTIONS='-c aqaba.isolated_ci=yes' "$db" psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 < supabase/changes/isolated_staging_replay_review.sql
           docker exec -i "$db" psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 < supabase/changes/whatsapp_intake_review.sql
           docker exec -i -e PGOPTIONS='-c aqaba.isolated_ci=yes' "$db" psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 < supabase/changes/reviewed_publication_review.sql
+          docker exec -i -e PGOPTIONS='-c aqaba.isolated_ci=yes' "$db" psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 < supabase/changes/whatsapp_media_review.sql
           docker exec "$db" psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 -c "notify pgrst, 'reload schema';"
           echo "PASS: full replay and inbox RPC"
       - name: Exercise real local Auth REST Storage
