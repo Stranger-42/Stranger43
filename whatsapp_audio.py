@@ -51,9 +51,9 @@ def decode_opus(data, mime):
         raise InvalidAudio
     _pages(data)
     # Extra sample distinguishes oversize from exactly-at-limit. Never truncate to fit.
-    command = ["/usr/bin/prlimit", "--as=536870912", "--cpu=3", "--core=0",
+    command = ["/usr/bin/prlimit", "--as=1073741824", "--cpu=3", "--core=0",
                "--nofile=32", f"--fsize={MAX_PCM+2}", "--", "/usr/bin/ffmpeg",
-               "-nostdin", "-v", "warning", "-xerror", "-err_detect", "crccheck+explode",
+               "-nostdin", "-v", "error", "-xerror", "-err_detect", "crccheck+explode",
                "-protocol_whitelist", "pipe", "-f", "ogg", "-c:a", "opus",
                "-threads", "1", "-i", "pipe:0", "-map", "0:a:0", "-map_metadata", "-1",
                "-filter_threads", "1", "-ac", "1", "-ar", str(RATE), "-f", "s16le", "pipe:1"]
@@ -64,8 +64,10 @@ def decode_opus(data, mime):
         except subprocess.TimeoutExpired:
             raise TimeoutError("Audio decode timeout") from None
         size = os.fstat(out.fileno()).st_size
-        if result.returncode or os.fstat(err.fileno()).st_size or not 0 < size <= MAX_PCM or size % 2:
-            raise InvalidAudio
+        if result.returncode or os.fstat(err.fileno()).st_size:
+            raise InvalidAudio(f"Decoder failure (exit {result.returncode})")
+        if not 0 < size <= MAX_PCM or size % 2:
+            raise InvalidAudio("Invalid PCM length")
         out.seek(0)
         return out.read(MAX_PCM)
 
