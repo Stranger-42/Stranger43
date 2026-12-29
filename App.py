@@ -5,6 +5,7 @@ from pathlib import Path
 
 import streamlit as st
 from supabase import Client, create_client
+from aqaba_catalog import AREAS, PT
 from deployment_config import validate_deployment
 from listing_share import listing_id, listing_url, public_share_text, whatsapp_share_url
 
@@ -22,8 +23,6 @@ div[data-testid="stForm"]{background:white;border:1px solid #e5dcc4;border-radiu
 </style>
 """, unsafe_allow_html=True)
 
-AREAS = ["المنطقة الرابعة","المنطقة الخامسة","المنطقة السادسة","المنطقة السابعة","المنطقة الثامنة","المنطقة التاسعة","المنطقة العاشرة","المنطقة الحادية عشرة","الكرامة","أم ملقان الشمالية","أم ملقان الغربية","المركزية الشمالية","المركزية الجنوبية","منطقة قابوس","المحدود","العالمية","الشرقية","الغربية","الشاطئ","البلد","صلاح الدين","السهل الشمالي","المهندسين","الكورنيش","السوق"]
-PT = {"أرض":"land","شقة":"apartment","محل تجاري":"shop"}
 PT_AR = {v:k for k,v in PT.items()}
 TT = {"بيع":"sale","إيجار":"rent"}
 TT_AR = {v:k for k,v in TT.items()}
