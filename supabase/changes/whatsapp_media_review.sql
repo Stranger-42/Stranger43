@@ -103,4 +103,47 @@ begin
 end $$;
 revoke all on function public.wa_media_step(uuid,text,uuid,text,text,text) from public,anon,authenticated;
 grant execute on function public.wa_media_step(uuid,text,uuid,text,text,text) to service_role;
+
+-- Read-only snapshot: ordered audio transcripts only. Reject the entire
+-- selection on ambiguity and never return a job, a storage key or an identity.
+create function public.preview_wa_audio(p_messages uuid[], p_confirmed boolean)
+returns jsonb language plpgsql stable security definer set search_path='' as $$
+declare
+  n int := cardinality(p_messages);
+  valid_count int;
+  scopes int;
+  media_count int;
+  unique_media int;
+  lines jsonb;
+begin
+  if auth.uid() is null or private.is_admin() is not true
+     or not exists(select 1 from public.admin_users where user_id=auth.uid() and active is true) then
+    raise exception 'Manager required' using errcode='42501';
+  end if;
+  if p_confirmed is not true or n is null or n not between 1 and 20
+     or array_ndims(p_messages)<>1 or n<>(select count(distinct x) from unnest(p_messages) x) then
+    raise exception 'Invalid selection' using errcode='22023';
+  end if;
+  select count(*), count(distinct (m.source_account_id,m.source_phone_number_id,m.sender_phone)),
+         count(j.id), count(distinct j.id),
+         coalesce(jsonb_agg(j.transcript order by pick.ord) filter(where m.source_kind='audio'),'[]'::jsonb)
+    into valid_count,scopes,media_count,unique_media,lines
+    from unnest(p_messages) with ordinality pick(mid,ord)
+    join public.whatsapp_messages m on m.id=pick.mid
+    left join private.wa_media_jobs j on
+      (j.account,j.phone,j.sender,j.media,j.kind)=
+      (m.source_account_id,m.source_phone_number_id,m.sender_phone,m.source_media_id,m.source_kind)
+    where m.source_account_id is not null and m.source_phone_number_id is not null
+      and nullif(btrim(m.sender_phone),'') is not null
+      and m.property_id is null and m.processing_status in ('received','processing','failed')
+      and not exists (select 1 from private.whatsapp_draft_links l where l.message_id=m.id)
+      and (m.source_kind='text' or (j.state='complete'
+           and (m.source_kind='image' or (m.source_kind='audio' and j.transcript is not null))));
+  if valid_count<>n or scopes<>1 or media_count<>unique_media then
+    raise exception 'Invalid selection' using errcode='22023';
+  end if;
+  return lines;
+end $$;
+revoke all on function public.preview_wa_audio(uuid[],boolean) from public,anon,service_role;
+grant execute on function public.preview_wa_audio(uuid[],boolean) to authenticated;
 commit;

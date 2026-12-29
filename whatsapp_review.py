@@ -49,7 +49,7 @@ def _pricing(lines):
     return transaction, "إجمالي البيع" if allowed else "يحتاج تحققاً يدوياً", bool(allowed)
 
 
-def preview(rows, *, manager, confirmed):
+def preview(rows, *, manager, confirmed, transcripts=()):
     if manager is not True or confirmed is not True:
         raise PermissionError
     if (not rows or not all(eligible(row) for row in rows)
@@ -57,6 +57,7 @@ def preview(rows, *, manager, confirmed):
             or len({row["id"] for row in rows}) != len(rows)):
         raise ValueError
     lines = [_clean(row.get("message_text") or "") for row in rows]
+    lines.extend(_clean(line) for line in transcripts)
     result = suggest_sources(lines)
     transaction, basis, allowed = _pricing(lines)
     if result.price_jod is not None and not allowed:
@@ -64,7 +65,20 @@ def preview(rows, *, manager, confirmed):
     return result, transaction, basis
 
 
-def review_widget(st, messages, *, manager):
+def selected_preview(rows, *, manager, confirmed, load):
+    if manager is not True or confirmed is not True:
+        raise PermissionError
+    if not 1 <= len(rows) <= 20:
+        raise ValueError
+    ids = [row["id"] for row in rows]
+    lines = load(ids)
+    if (not isinstance(lines, list) or len(lines) != sum(r["source_kind"] == "audio" for r in rows)
+            or not all(isinstance(line, str) and line.strip() for line in lines)):
+        raise ValueError
+    return preview(rows, manager=manager, confirmed=confirmed, transcripts=lines)
+
+
+def review_widget(st, messages, *, manager, load):
     if manager is not True:
         return
     options = {row["id"]: row for row in messages if eligible(row)}
@@ -75,16 +89,16 @@ def review_widget(st, messages, *, manager):
         return f"{row['source_kind']} · {row.get('received_at', '')} · {mid[:8]}"
     with st.expander("اقتراحات خاصة للمدير من رسائل محددة"):
         st.caption("اختر رسائل عقار واحد فقط. لا تُنسخ الاقتراحات إلى المسودة.")
-        selected = st.multiselect("رسائل المصدر", list(options), format_func=label, default=[])
+        selected = st.multiselect("رسائل المصدر", list(options), format_func=label, default=[], max_selections=20)
         if not selected:
             return
         if not st.button("أؤكد أن الرسائل لعقار واحد وأطلب عرض الاقتراحات"):
             return
         try:
-            result, transaction, basis = preview([options[k] for k in selected],
+            result, transaction, basis = selected_preview([options[k] for k in selected], load=load,
                                                  manager=manager, confirmed=True)
-        except (ValueError, KeyError):
-            st.warning("تعذر التجميع. تحقّق من الحساب ورقم العمل والمرسل وحالة الرسائل.")
+        except Exception:  # Fail closed without rendering server errors or raw transcripts.
+            st.warning("تعذر التجميع. تحقّق من الحساب ورقم العمل والمرسل وحالة الرسائل واكتمال الوسائط.")
             return
         st.text(f"المعاملة المقترحة · {transaction} | أساس السعر · {basis}")
         for key, label_ar in FIELDS.items():

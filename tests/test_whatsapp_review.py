@@ -25,7 +25,7 @@ class ReviewTests(TestCase):
             with self.assertRaises(PermissionError):
                 preview([row()], manager=manager, confirmed=confirmed)
         ui = MagicMock()
-        review_widget(ui, [row()], manager=False)
+        review_widget(ui, [row()], manager=False, load=MagicMock())
         self.assertFalse(ui.mock_calls)
 
     def test_reject_mixed_or_resolved(self):
@@ -45,10 +45,10 @@ class ReviewTests(TestCase):
         ui = MagicMock()
         ui.multiselect.return_value = ["one", "two"]
         ui.button.return_value = False
-        review_widget(ui, rows, manager=True)
+        review_widget(ui, rows, manager=True, load=lambda ids: [])
         ui.text.assert_not_called()
         ui.button.return_value = True
-        review_widget(ui, rows, manager=True)
+        review_widget(ui, rows, manager=True, load=lambda ids: [])
         shown = str(ui.text.call_args_list)
         self.assertIn("45000", shown)
         self.assertIn("أرض", shown)
@@ -78,7 +78,7 @@ class ReviewTests(TestCase):
             self.assertIsNone(result.property_type)
             self.assertIn("property_type", result.ambiguous)
 
-    def test_panel_denies_before_read_and_retains_single_rpc(self):
+    def test_panel_denies_before_read_and_retains_only_authorized_rpcs(self):
         panel = next(n for n in ast.parse(APP.read_text()).body
                      if isinstance(n, ast.FunctionDef) and n.name == "whatsapp_review_panel")
         env = {"is_admin": lambda sb: False}
@@ -88,4 +88,29 @@ class ReviewTests(TestCase):
         self.assertFalse(client.mock_calls)
         calls = [n for n in ast.walk(panel) if isinstance(n, ast.Call)
                  and isinstance(n.func, ast.Attribute) and n.func.attr == "rpc"]
-        self.assertEqual([n.args[0].value for n in calls], ["create_whatsapp_draft"])
+        self.assertCountEqual([n.args[0].value for n in calls], ["create_whatsapp_draft", "preview_wa_audio"])
+
+    def test_audio_only_after_confirmation_and_no_raw_display(self):
+        ui, load = MagicMock(), MagicMock(return_value=["42000 JOD، تفريغ خاص"])
+        rows = [row(), row("audio", "", source_kind="audio")]
+        ui.multiselect.return_value = ["one", "audio"]
+        ui.button.return_value = False
+        review_widget(ui, rows, manager=True, load=load)
+        load.assert_not_called()
+        ui.button.return_value = True
+        review_widget(ui, rows, manager=True, load=load)
+        load.assert_called_once_with(["one", "audio"])
+        self.assertIn("42000", str(ui.text.call_args_list))
+        self.assertNotIn("تفريغ خاص", str(ui.mock_calls))
+        self.assertEqual(rows[1]["message_text"], "")
+
+    def test_private_read_failure_never_falls_back_to_partial_preview(self):
+        for response in ([], [""], [{"key": "private"}], None, ["one", "two"], RuntimeError("secret")):
+            ui, load = MagicMock(), MagicMock()
+            ui.multiselect.return_value = ["one", "two"]
+            ui.button.return_value = True
+            load.side_effect = [response]
+            review_widget(ui, [row(), row("two", "", source_kind="audio")], manager=True, load=load)
+            ui.warning.assert_called_once()
+            ui.text.assert_not_called()
+            self.assertNotIn("secret", str(ui.mock_calls))

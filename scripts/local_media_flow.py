@@ -62,8 +62,8 @@ class SyntheticWorker:
 
 
 def exercise_media(anon, server, sessions, item, container):
-    def source(media, kind="image"):
-        msg = {**item, "message_id": "wamid." + uuid4().hex, "kind": kind, "media_id": media}
+    def source(media, kind="image", text="", **extra):
+        msg = {**item, "message_id": "wamid." + uuid4().hex, "kind": kind, "media_id": media, "text": text, **extra}
         status, count = server.call("POST", "/rest/v1/rpc/store_whatsapp_intake", {"p_messages": [msg]})
         require(status == 200 and count == 1, f"Media intake failed ({status})")
         status, rows = sessions["active"].rest("GET", "whatsapp_messages",
@@ -72,7 +72,7 @@ def exercise_media(anon, server, sessions, item, container):
         return rows[0]["id"]
 
     media = uuid4().hex
-    mid, replay = source(media), source(media)
+    mid, replay = source(media, text="١٠٠ م²، وصف صورة خاص"), source(media)
     users = (anon, *sessions.values())
     for api in users:
         status, _ = api.call("POST", RPC, {"p_message": mid, "p_action": "claim"})
@@ -161,7 +161,7 @@ def exercise_media(anon, server, sessions, item, container):
         calls.append(True)
         if len(calls) == 1:
             raise TimeoutError("Interrupted mock")
-        return "private synthetic transcript"
+        return "42000 JOD، تفريغ خاص"
 
     def voice(src):
         return Download(src, "audio/ogg", len(OGG), sha256(OGG).hexdigest(), (OGG,))
@@ -174,14 +174,72 @@ def exercise_media(anon, server, sessions, item, container):
     require(len(calls) == 2, "Transcribed twice after checkpoint")
     fixture_sql(f"""do $$ begin
       if not exists(select 1 from private.wa_media_jobs where original_id='{UUID(audio)}'
-          and state='complete' and transcript='private synthetic transcript') then
+          and state='complete' and transcript='42000 JOD، تفريغ خاص') then
         raise exception 'Private transcript not saved';
       end if;
     end $$;""")
     for api in users:
         status, rows = api.rest("GET", "whatsapp_messages", {"select": "*", "id": "eq." + audio})
-        require(status in (401, 403) or (status == 200 and "private synthetic transcript" not in str(rows)),
+        require(status in (401, 403) or (status == 200 and "42000 JOD، تفريغ خاص" not in str(rows)),
                 "Transcript leaked")
         status, _ = api.call("GET", endpoint + uploads[-1], raw_response=True)
         require(status in (400, 401, 403, 404), "Audio leaked")
     print("PASS: interrupted mock speech, verified private Ogg and protected transcript", flush=True)
+
+    from whatsapp_review import selected_preview
+    manager = sessions["active"]
+    text_id = source("", "text", "شقة للبيع في الكرامة، ملاحظة خاصة")
+    ids = [text_id, mid, audio]
+
+    def request(api, selected, confirmed=True):
+        return api.call("POST", "/rest/v1/rpc/preview_wa_audio",
+                        {"p_messages": selected, "p_confirmed": confirmed})
+
+    for api in (anon, sessions["ordinary"], sessions["inactive"], server):
+        code, _ = request(api, ids)
+        require(code in (401, 403, 404), f"Unauthorized transcript read ({code})")
+    for selected in ([], [audio, audio], [mid, replay], [failed], [str(uuid4())],
+                     [audio, source("", "text", sender_id="0000000002")],
+                     [audio, source("", "text", account_id="999")],
+                     [audio, source("", "text", phone_number_id="999")]):
+        require(request(manager, selected)[0] == 400, "Invalid group was accepted")
+    require(request(manager, ids, False)[0] == 400, "Group confirmation bypassed")
+
+    def load(selected):
+        code, lines = request(manager, selected)
+        require(code == 200 and lines == ["42000 JOD، تفريغ خاص"], f"Invalid private response ({code})")
+        return lines
+
+    code, rows = manager.rest("GET", "whatsapp_messages", {
+        "select": "id,source_account_id,source_phone_number_id,sender_phone,message_text,source_kind,processing_status,property_id",
+        "id": "in.(" + ",".join(ids) + ")"})
+    require(code == 200 and len(rows) == 3 and "تفريغ خاص" not in str(rows), "Inbox changed")
+    result, operation, _ = selected_preview(rows, manager=True, confirmed=True, load=load)
+    require((result.price_jod, result.area_sqm, result.neighborhood, result.property_type, operation)
+            == (42000, 100, "الكرامة", "apartment", "بيع"), "Suggestions did not combine three sources")
+    print("PASS: selected transcript authorization, scope, completion and three-source preview", flush=True)
+
+    # Independently typed public data. No suggestion object or source copied.
+    draft = {"p_message_id": text_id, "p_title": "شقة مراجعة في العقبة", "p_property_type": "apartment",
+             "p_transaction_type": "sale", "p_neighborhood": "الكرامة", "p_price_jod": 42000,
+             "p_area_sqm": 100, "p_description": "وصف معتمد", "p_owner_name": "مالك خاص",
+             "p_owner_phone": "0000000003", "p_permission_confirmed": False}
+    create = "/rest/v1/rpc/create_whatsapp_draft"
+    require(manager.call("POST", create, draft)[0] == 400, "Consent bypassed")
+    draft["p_permission_confirmed"] = True
+    code, pid = manager.call("POST", create, draft)
+    require(code == 200 and isinstance(pid, str), f"Manual draft failed ({code})")
+    require(request(manager, ids)[0] == 400, "Resolved source accepted")
+    query = {"id": "eq." + pid, "select": "*"}
+    code, pending = manager.rest("GET", "properties", query)
+    require(code == 200 and pending[0]["status"] == "pending", "Draft not pending")
+    require(anon.rest("GET", "published_properties", query) == (200, []), "Premature publication")
+    code, _ = manager.rest("PATCH", "properties", {"id": "eq." + pid, "status": "eq.pending"},
+                           {"status": "approved"}, prefer="return=minimal")
+    require(code in (200, 204), "Manager approval failed")
+    code, public = anon.rest("GET", "published_properties", query)
+    require(code == 200 and len(public) == 1 and public[0]["description"] == "وصف معتمد"
+            and public[0]["status"] == "approved" and not any(marker in str(public) for marker in
+            ("تفريغ خاص", "وصف صورة خاص", "ملاحظة خاصة", "مالك خاص", "0000000003", "wa-private-media",
+             "sender_phone", "owner_contact_phone", "transcript", *ids, *uploads)), "Private source leak")
+    print("PASS: manual consent, pending isolation, approved public fields only", flush=True)

@@ -269,7 +269,9 @@ def whatsapp_review_panel(sb):
         st.info("صندوق الواتساب التجريبي غير متاح في هذه البيئة.")
         return
     if not messages: st.info("لا توجد رسائل واردة.")
-    review_widget(st, messages, manager=manager)
+    def load_audio(ids):
+        return sb.rpc("preview_wa_audio", {"p_messages": ids, "p_confirmed": True}).execute().data
+    review_widget(st, messages, manager=manager, load=load_audio)
     for msg in messages:
         mid=msg["id"]
         with st.expander(f"رسالة {mid[:8]} · {msg.get('source_kind') or '—'} · {msg.get('processing_status') or '—'} · {msg.get('received_at') or ''}"):
@@ -281,7 +283,7 @@ def whatsapp_review_panel(sb):
             if msg.get("processing_status") not in ("received","processing","failed"):
                 continue
             if msg.get("source_kind") in ("image","audio"):
-                st.caption("الوسائط لم تُنزّل أو تُفرّغ آلياً بعد. لا تُرفق بها صور تلقائياً.")
+                st.caption("تتطلب المعاينة اكتمال معالجة الوسائط الخاصة. لا تُرفق الملفات بالمسودة تلقائياً.")
             with st.form(f"wa_draft_{mid}"):
                 title=st.text_input("عنوان عام *",max_chars=120)
                 typ=st.selectbox("نوع العقار",list(PT),index=None)
