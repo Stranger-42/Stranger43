@@ -26,6 +26,7 @@ class MetaTestConnector:
     def __call__(self, environ, start_response):
         # Scheme must come from trusted server config, never forwarded headers.
         if (environ.get("wsgi.url_scheme") != "https" or environ.get("HTTP_HOST") != HOST
+                or any(k == "HTTP_FORWARDED" or k.startswith("HTTP_X_FORWARDED_") for k in environ)
                 or environ.get("SCRIPT_NAME") or environ.get("HTTP_TRANSFER_ENCODING")
                 or (environ.get("REQUEST_METHOD") == "POST" and
                     (environ.get("QUERY_STRING") or environ.get("HTTP_CONTENT_ENCODING")

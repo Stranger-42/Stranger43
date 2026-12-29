@@ -58,6 +58,9 @@ class StoreTests(unittest.TestCase):
             opener.return_value.open.return_value.__enter__.return_value = response
             store = create_staging_store(STAGING,URL,KEY,confirmation=f"intake-staging:{STAGING}")
             store((MSG,))
+            proxy, redirect = opener.call_args.args
+            self.assertEqual(proxy.proxies, {})
+            self.assertIsNone(redirect.redirect_request(None,None,307,"",{},"https://other.invalid"))
             req = opener.return_value.open.call_args.args[0]
             self.assertEqual(req.full_url,URL+RPC_PATH)
             self.assertEqual(req.get_method(),"POST")
@@ -76,7 +79,9 @@ class StoreTests(unittest.TestCase):
     def test_application_factory_wires_verified_messages_to_storage(self):
         from io import BytesIO
         raw = payload(message())
-        settings = {"META_WHATSAPP_ACCOUNT_ID": CONFIG.account_id,
+        settings = {"META_MODE":"isolated-fixture", "META_GRAPH_VERSION":"v1.0",
+                    "META_WEBHOOK_URL":"https://callback.invalid/webhooks/whatsapp",
+                    "META_WHATSAPP_ACCOUNT_ID": CONFIG.account_id,
                     "META_WHATSAPP_PHONE_ID": CONFIG.phone_number_id,
                     "META_APP_SECRET": CONFIG.app_secret,
                     "META_VERIFY_TOKEN": CONFIG.verify_token,
@@ -86,8 +91,16 @@ class StoreTests(unittest.TestCase):
         store = Mock()
         with patch("whatsapp_store.create_staging_store", return_value=store):
             app = create_staging_application(settings.get)
+            with self.assertRaises(ValueError):
+                create_staging_application({**settings,"META_MODE":"live"}.get)
         start = Mock()
-        out = app({"REQUEST_METHOD":"POST", "PATH_INFO":"/webhooks/whatsapp", "CONTENT_LENGTH":str(len(raw)),
+        base = {"wsgi.url_scheme":"https", "HTTP_HOST":"callback.invalid", "CONTENT_TYPE":"application/json"}
+        for change in ({"HTTP_X_FORWARDED_HOST":"callback.invalid"}, {"HTTP_FORWARDED":"proto=https"},
+                       {"wsgi.url_scheme":"http"}, {"HTTP_HOST":"other.invalid"}):
+            app({**base, **change}, start)
+            self.assertEqual(start.call_args.args[0], "403 Forbidden")
+        store.assert_not_called()
+        out = app({**base, "REQUEST_METHOD":"POST", "PATH_INFO":"/webhooks/whatsapp", "CONTENT_LENGTH":str(len(raw)),
                    "wsgi.input":BytesIO(raw), "HTTP_X_HUB_SIGNATURE_256":signature(raw)}, start)
         self.assertEqual(out,[b"OK"])
         self.assertEqual(start.call_args.args[0],"200 OK")

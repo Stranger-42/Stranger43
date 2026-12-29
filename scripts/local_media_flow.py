@@ -7,6 +7,7 @@ from base64 import b64decode
 
 from staging_smoke import PNG, require, review_fixture
 
+from local_webhook_flow import SCOPE
 from whatsapp_media import Download, Source, _read
 
 OGG = b64decode(
@@ -61,7 +62,7 @@ class SyntheticWorker:
             return step(self.api, mid, "fail", p_lease=lease)["status"]
 
 
-def exercise_media(anon, server, sessions, item, container):
+def exercise_media(anon, server, sessions, item, container, received, media):
     def source(media, kind="image", text="", **extra):
         msg = {**item, "message_id": "wamid." + uuid4().hex, "kind": kind, "media_id": media, "text": text, **extra}
         status, count = server.call("POST", "/rest/v1/rpc/store_whatsapp_intake", {"p_messages": [msg]})
@@ -71,8 +72,7 @@ def exercise_media(anon, server, sessions, item, container):
         require(status == 200 and len(rows) == 1, "Missing source")
         return rows[0]["id"]
 
-    media = uuid4().hex
-    mid, replay = source(media, text="١٠٠ م²، وصف صورة خاص"), source(media)
+    mid, replay = received["image"], source(media)
     users = (anon, *sessions.values())
     for api in users:
         status, _ = api.call("POST", RPC, {"p_message": mid, "p_action": "claim"})
@@ -101,7 +101,7 @@ def exercise_media(anon, server, sessions, item, container):
         raise TimeoutError("Simulated lost acknowledgement")
 
     def run(message):
-        return SyntheticWorker(server, fetch, read, upload).run(message)
+        return SyntheticWorker(server, fetch, read, upload, scope=SCOPE).run(message)
 
     require(run(mid) == "pending" and len(uploads) == 1, "Upload recovery not staged")
     require(run(replay) == "complete" and run(mid) == "duplicate", "Restart replay failed")
@@ -154,7 +154,7 @@ def exercise_media(anon, server, sessions, item, container):
     require(counts == (len(downloads), len(uploads)), "Fourth transfer")
     print("PASS: claim race, expired lease fencing and final upload reconciliation", flush=True)
 
-    audio = source(uuid4().hex, "audio")
+    audio = received["audio"]
     calls = []
     def speech(data, mime):
         require(data == OGG and mime == "audio/ogg", "Invalid speech input")
@@ -167,7 +167,7 @@ def exercise_media(anon, server, sessions, item, container):
         return Download(src, "audio/ogg", len(OGG), sha256(OGG).hexdigest(), (OGG,))
 
     def run_audio():
-        return SyntheticWorker(server, voice, read, upload, speech).run(audio)
+        return SyntheticWorker(server, voice, read, upload, speech, scope=SCOPE).run(audio)
 
     require([run_audio() for _ in range(4)] == ["pending", "pending", "complete", "duplicate"],
             "Audio recovery failed")
@@ -188,7 +188,7 @@ def exercise_media(anon, server, sessions, item, container):
 
     from whatsapp_review import selected_preview
     manager = sessions["active"]
-    text_id = source("", "text", "شقة للبيع في الكرامة، ملاحظة خاصة")
+    text_id = received["text"]
     ids = [text_id, mid, audio]
 
     def request(api, selected, confirmed=True):

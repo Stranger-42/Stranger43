@@ -13,6 +13,8 @@ on:
       - 'scripts/notice_simulator.py'
       - 'supabase/changes/notification_consent_review.sql'
       - 'scripts/local_media_flow.py'
+      - 'scripts/local_webhook_flow.py'
+      - 'whatsapp_*.py'
       - 'supabase/changes/whatsapp_media_review.sql'
       - 'supabase/changes/reviewed_publication_review.sql'
       - 'scripts/staging_smoke.py'

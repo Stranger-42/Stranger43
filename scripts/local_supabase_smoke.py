@@ -14,6 +14,7 @@ import uuid
 from staging_smoke import API, exercise, require
 from local_review_flow import exercise_review, exercise_freeze
 from local_media_flow import exercise_media
+from local_webhook_flow import exercise_webhook, SCOPE
 from local_notice_flow import exercise_notices
 
 
@@ -132,7 +133,9 @@ def run():
     require(status == 200 and rows == [], "Failed batch did not roll back")
     print("PASS: real PostgREST WhatsApp RPC authorization, concurrent replay, privacy and atomic rollback", flush=True)
     exercise_review(anon, server, sessions, records[0]["id"])
-    exercise_media(anon, server, sessions, item, container)
+    fixture = dict(item, account_id=SCOPE[0], phone_number_id=SCOPE[1])
+    ids, media = exercise_webhook(anon, server, sessions, fixture)
+    exercise_media(anon, server, sessions, fixture, container, ids, media)
     exercise_notices(anon, server, sessions, accounts, container)
     print("PASS: isolated Supabase Auth + REST + Storage integration", flush=True)
 

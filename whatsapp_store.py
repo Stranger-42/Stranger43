@@ -5,7 +5,7 @@ Keep the secret key ONLY in a server-side secret store; never in Streamlit.
 """
 import json
 import re
-from urllib.request import build_opener, HTTPRedirectHandler, Request
+from urllib.request import build_opener, ProxyHandler, HTTPRedirectHandler, Request
 
 from deployment_config import approved_project
 from whatsapp_inbox import InboxMessage
@@ -66,7 +66,7 @@ def create_staging_store(project_ref, url, key, *, confirmation):
         raise ValueError("Explicit staging URL and confirmation required.")
     if not isinstance(key, str) or not re.fullmatch(r"sb_secret_[A-Za-z0-9_-]+", key):
         raise ValueError("A staging server secret key is required.")
-    opener = build_opener(_NoRedirect())
+    opener = build_opener(ProxyHandler({}), _NoRedirect())
 
     def rpc(args):
         raw = json.dumps(args, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
@@ -87,11 +87,11 @@ def create_staging_store(project_ref, url, key, *, confirmation):
 
 def create_staging_application(get):
     """Explicit staging-only WSGI factory; does not start a server."""
-    from whatsapp_inbox import WebhookConfig
-    from whatsapp_webhook_wsgi import create_application
-    config = WebhookConfig(get("META_WHATSAPP_ACCOUNT_ID"), get("META_WHATSAPP_PHONE_ID"),
-                           get("META_APP_SECRET"), get("META_VERIFY_TOKEN"))
+    from whatsapp_meta_test import MetaTestConnector
+    settings = {k: get(k) for k in ("META_MODE", "META_WEBHOOK_URL", "META_GRAPH_VERSION",
+                                    "META_WHATSAPP_ACCOUNT_ID", "META_WHATSAPP_PHONE_ID")}
     store = create_staging_store(get("AQABA_STAGING_REF"), get("AQABA_STAGING_URL"),
                                  get("AQABA_STAGING_INTAKE_SECRET_KEY"),
                                  confirmation=get("AQABA_STAGING_INTAKE_CONFIRM"))
-    return create_application(config, store)
+    return MetaTestConnector(settings, app_secret=get("META_APP_SECRET"),
+                             verify_token=get("META_VERIFY_TOKEN"), store_batch=store)
