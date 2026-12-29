@@ -44,11 +44,15 @@ def table(name):
 
 
 def rpc(name, body):
-    if name in ("list_wa_review_images","select_wa_review_image"):
+    if name in ("list_wa_review_images","select_wa_review_image","cancel_wa_review_image"):
         assert body["p_listing"]==pending["id"] and body["p_expected"]=="fixture"
         response = MagicMock()
         mid = str(uuid.UUID(int=123456789 << 96))
-        if name == "list_wa_review_images":
+        if name == "cancel_wa_review_image":
+            assert body["p_message"]==mid and st.session_state.picked
+            st.session_state.picked = False
+            response.execute.return_value.data = True
+        elif name == "list_wa_review_images":
             response.execute.return_value.data = [dict(message_id=mid,requested=st.session_state.get("picked",False))]
         else:
             assert body["p_message"]==mid and body["p_confirm"] is True

@@ -401,13 +401,15 @@ def image_choices(sb, listing):
         return
     if not rows:
         return
-    with st.expander("اختيار صورة واتساب للمراجعة"):
+    with st.expander("اختيار صورة واتساب للمراجعة", expanded=any(row["requested"] for row in rows)):
         st.caption("معاينة النسخة تتطلب تفعيل عامل آمن. الاختيار وحده لا ينسخ الصورة ولا ينشرها.")
         for index, row in enumerate(rows, 1):
             mid = row["message_id"]
             label = f"صورة {index} · {mid[:8]}"
             if row["requested"]:
                 st.info(label + " · سُجّل الطلب بانتظار المعالجة")
+                st.button("إلغاء طلب الصورة", key=f"cancel_choice_{pid}_{mid}_{revision}",
+                          on_click=remember_cancel_image, args=(pid,mid,revision))
                 continue
             st.write(label + " · مؤهلة للاختيار")
             key = f"wa_choice_{pid}_{mid}_{revision}"
@@ -416,7 +418,22 @@ def image_choices(sb, listing):
                       on_click=remember_image_choice, args=(pid,mid,revision,key), width="stretch")
 
 
+def remember_cancel_image(pid, mid, revision):
+    st.session_state["cancel_image"] = (pid,mid,revision)
+
+
 def admin_page(sb):
+    cancel = st.session_state.pop("cancel_image", None)
+    if cancel:
+        try:
+            result = sb.rpc("cancel_wa_review_image", {
+                "p_listing":cancel[0], "p_message":cancel[1], "p_expected":cancel[2]}).execute()
+            if result.data is True:
+                st.info("أُلغي طلب الصورة. راجع اختيارات النسخة الجديدة.")
+            else:
+                st.warning("تغيّرت حالة الطلب أو المسودة. راجع الحالة مجدداً.")
+        except Exception:
+            st.error("تعذّر تأكيد إلغاء الطلب.")
     choice = st.session_state.pop("image_choice", None)
     if choice:
         try:

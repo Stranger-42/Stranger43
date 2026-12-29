@@ -40,6 +40,13 @@ with sync_playwright() as pw:
             page.get_by_text("بانتظار المعالجة",exact=False).evaluate("e=>e.scrollIntoView({block:'center'})")
             assert not button.count() and "wa-private-media" not in page.locator("body").inner_text()
             shot("requested")
+            page.get_by_role("button",name="إلغاء طلب الصورة").tap()
+            page.get_by_text("أُلغي طلب الصورة",exact=False).wait_for()
+            if not page.get_by_text("مؤهلة للاختيار",exact=False).is_visible():
+                toggle.evaluate("e=>e.scrollIntoView({block:'center'})")
+                toggle.tap()
+            page.get_by_text("مؤهلة للاختيار",exact=False).wait_for()
+            shot("cancelled")
             page.close()
             continue
         page.goto(url)
