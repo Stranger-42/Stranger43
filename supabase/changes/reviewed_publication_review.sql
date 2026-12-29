@@ -157,12 +157,23 @@ grant select on public.publication_jobs to authenticated;
 create policy managers_read_publication_jobs on public.publication_jobs
   for select to authenticated using ((select auth.uid()) is not null and private.is_admin());
 
+-- Keep generation numbers monotonic even across deletion and UUID reuse.
+create table private.approval_generations (
+  property_id uuid primary key, generation bigint not null
+);
+alter table private.approval_generations enable row level security;
+revoke all on private.approval_generations from public,anon,authenticated,service_role;
+
 -- Trigger-owned queue writes are atomic with approval. This private definer is
 -- not an RPC: it is callable only by the trigger, explicitly checks caller
 -- identity and active manager authorization, and never executes outbound I/O.
 create function private.sync_publication_jobs() returns trigger
 language plpgsql security definer set search_path = ''
 as $$
+declare
+  internal_fields text[] := array['broker_id','address_private','owner_contact_name','owner_contact_phone','owner_contact_email','admin_notes','status',
+    'approved_at','published_at','updated_at'];
+  next_generation bigint;
 begin
   if tg_op='INSERT' then
     if new.status='approved' then
@@ -170,6 +181,23 @@ begin
     end if;
     return new;
   end if;
+  if new.id is distinct from old.id then
+    raise exception 'Immutable property identity' using errcode='23514';
+  end if;
+  if old.status='approved' or new.status='approved' then
+    if auth.uid() is null or not exists(select 1 from public.admin_users where user_id=auth.uid() and active) then
+      raise exception 'Active manager required' using errcode='42501';
+    end if;
+    if (to_jsonb(new)-internal_fields) is distinct from (to_jsonb(old)-internal_fields) then
+      raise exception 'Withdraw before editing and review separately' using errcode='23514';
+    end if;
+    if old.status='approved' and new.status='approved' then
+      new.approved_at:=old.approved_at;
+      new.published_at:=old.published_at;
+      new.updated_at:=old.updated_at;
+    end if;
+  end if;
+  if new.status='pending' then new.updated_at:=greatest(clock_timestamp(),old.updated_at+interval '1 microsecond'); end if;
   if old.status is not distinct from new.status then return new; end if;
   if new.status='approved' then
     if old.status <> 'pending' or auth.uid() is null or not private.is_admin() then
@@ -177,19 +205,23 @@ begin
     end if;
     new.approved_at:=pg_catalog.now();
     new.published_at:=new.approved_at;
-    insert into public.publication_jobs (property_id,channel,state,approved_by)
-      values(new.id,'website','published',auth.uid()),
-            (new.id,'facebook','manual_share',auth.uid()),
-            (new.id,'whatsapp_groups','manual_share',auth.uid()),
-            (new.id,'whatsapp_customers','blocked',auth.uid())
+    insert into private.approval_generations as g(property_id,generation) values(new.id,1)
+      on conflict(property_id) do update set generation=g.generation+1 returning generation into next_generation;
+    insert into public.publication_jobs (property_id,channel,state,approved_by,approval_generation)
+      values(new.id,'website','published',auth.uid(),next_generation),
+            (new.id,'facebook','manual_share',auth.uid(),next_generation),
+            (new.id,'whatsapp_groups','manual_share',auth.uid(),next_generation),
+            (new.id,'whatsapp_customers','blocked',auth.uid(),next_generation)
       on conflict (property_id,channel) do update set
         state=excluded.state,approved_by=excluded.approved_by,
-        approval_generation=public.publication_jobs.approval_generation+1,
+        approval_generation=excluded.approval_generation,
         updated_at=pg_catalog.now();
   elsif old.status='approved' then
     if auth.uid() is null or not private.is_admin() then
       raise exception 'Active manager must withdraw an approved listing' using errcode='42501';
     end if;
+    new.approved_at:=null;
+    new.published_at:=null;
     update public.publication_jobs set state='cancelled',updated_at=pg_catalog.now()
       where property_id=old.id;
   end if;
@@ -197,7 +229,63 @@ begin
 end;
 $$;
 revoke all on function private.sync_publication_jobs() from public, anon, authenticated, service_role;
-create trigger property_publication_jobs before insert or update of status on public.properties
+create trigger zz_property_publication_jobs before insert or update on public.properties
 for each row execute function private.sync_publication_jobs();
 
+-- Serialize metadata edits with approval. Touch the pending listing so a
+-- stale review cannot authorize a changed image set through the review UI.
+create function private.guard_listing_image() returns trigger
+language plpgsql security definer set search_path='' as $$
+declare
+  pid uuid;
+  phase text;
+begin
+  if tg_op='UPDATE' and (old.property_id,old.bucket_id,old.object_path,old.id)
+      is distinct from (new.property_id,new.bucket_id,new.object_path,new.id) then
+    raise exception 'Detach before replacing an image' using errcode='23514';
+  end if;
+  pid:=case when tg_op='DELETE' then old.property_id else new.property_id end;
+  select status into phase from public.properties where id=pid for update;
+  if not found and tg_op='DELETE' then return old; end if; -- authorized parent cascade
+  if phase is distinct from 'pending' then
+    raise exception 'Only pending images may change' using errcode='23514';
+  end if;
+  if tg_op<>'DELETE' and (new.bucket_id<>'property-images'
+      or new.object_path !~ ('^incoming/'||pid::text||'/[a-f0-9]{32}[.](jpg|jpeg|png|webp)$')
+      or not exists(select 1 from storage.objects where bucket_id=new.bucket_id and name=new.object_path)) then
+    raise exception 'Missing or invalid image' using errcode='23514';
+  end if;
+  update public.properties set updated_at=clock_timestamp() where id=pid;
+  if tg_op='DELETE' then return old; end if;
+  return new;
+end $$;
+revoke all on function private.guard_listing_image() from public,anon,authenticated,service_role;
+create trigger guard_listing_image before insert or update or delete on public.property_images
+for each row execute function private.guard_listing_image();
+
+-- A file cannot change while attached, even when pending. Remove the
+-- metadata first and upload replacements under a new random name.
+create function private.unattached_listing_object(path text, removing boolean) returns boolean
+language plpgsql volatile security definer set search_path='' as $$
+declare phase text;
+begin
+  if path !~ '^incoming/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/[a-f0-9]{32}[.](jpg|jpeg|png|webp)$' then
+    return false;
+  end if;
+  select status into phase from public.properties where id=split_part(path,'/',2)::uuid for update;
+  if not found then return removing and private.is_admin(); end if;
+  return phase='pending' and not exists(select 1 from public.property_images
+    where bucket_id='property-images' and object_path=path);
+end $$;
+revoke all on function private.unattached_listing_object(text,boolean) from public;
+grant execute on function private.unattached_listing_object(text,boolean) to anon,authenticated;
+create policy listing_file_insert on storage.objects as restrictive for insert to anon,authenticated
+  with check (bucket_id<>'property-images' or private.unattached_listing_object(name,false));
+create policy listing_file_update on storage.objects as restrictive for update to anon,authenticated
+  using (bucket_id<>'property-images') with check (bucket_id<>'property-images');
+create policy listing_file_delete on storage.objects as restrictive for delete to anon,authenticated
+  using (bucket_id<>'property-images' or private.unattached_listing_object(name,true));
+create policy listing_file_read on storage.objects as restrictive for select to anon
+  using (bucket_id<>'property-images' or exists(select 1 from public.property_images pi
+    where pi.bucket_id='property-images' and pi.object_path=storage.objects.name));
 commit;

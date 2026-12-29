@@ -12,7 +12,7 @@ import time
 import uuid
 
 from staging_smoke import API, exercise, require
-from local_review_flow import exercise_review
+from local_review_flow import exercise_review, exercise_freeze
 from local_media_flow import exercise_media
 
 
@@ -99,7 +99,8 @@ def run():
                     f"{role} bypassed pending approval or manager cannot review private details")
         print("PASS: ordinary and inactive accounts cannot view pending private data, publish or self-promote", flush=True)
 
-    exercise(url, anon_key, accounts["active"][0], accounts["active"][1], anon_token=anon_key, check_roles=check_roles)
+    exercise(url, anon_key, accounts["active"][0], accounts["active"][1], anon_token=anon_key, check_roles=check_roles,
+             check_freeze=lambda a,m,p,k: exercise_freeze(a,m,p,k,sessions))
 
     item = {"account_id": "100", "phone_number_id": "200", "message_id": "wamid.fixture." + uuid.uuid4().hex,
             "sender_id": "0000000000", "kind": "text", "timestamp": 1798470000,

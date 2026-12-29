@@ -78,6 +78,15 @@ class CloudMediaTests(TestCase):
                     fetch(self.source)
                 self.assertEqual(len(self.transport.calls), 1)
 
+    def test_decimal_text_size_is_bounded_and_unambiguous(self):
+        fetch = self.build([metadata(file_size=str(len(PNG))), body()])
+        self.assertEqual(fetch(self.source).size, len(PNG))
+        for raw in ("", "0", "01", "-1", "+1", "1.5", "1e2", " 10", "١٢", "9"*5000, "5242881"):
+            fetch = self.build([metadata(file_size=raw)])
+            with self.assertRaises(InvalidMedia):
+                fetch(self.source)
+            self.assertEqual(len(self.transport.calls), 1)
+
     def test_metadata_limits(self):
         for fields in (dict(id="102"), dict(messaging_product="other"), dict(file_size=True),
                        dict(file_size=0), dict(file_size=5242881), dict(sha256="x"), dict(mime_type="image/gif"),

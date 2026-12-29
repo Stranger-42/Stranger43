@@ -85,7 +85,7 @@ def run(env):
     exercise(url, key, email, password)
 
 
-def exercise(url, key, email, password, *, anon_token=None, check_roles=None):
+def exercise(url, key, email, password, *, anon_token=None, check_roles=None, check_freeze=None):
     """Shared API assertions; callers must validate their isolated environment first."""
     anon = API(url, key, anon_token)
     status, session = anon.call("POST", "/auth/v1/token?grant_type=password", {"email": email, "password": password})
@@ -153,11 +153,17 @@ def exercise(url, key, email, password, *, anon_token=None, check_roles=None):
         download_path = ("/storage/v1" if parts.path == expected else "") + parts.path + "?" + parts.query
         status, image_bytes = anon.call("GET", download_path, raw_response=True)
         require(status == 200 and image_bytes == PNG, "Signed image could not be downloaded intact.")
+        if check_freeze:
+            check_freeze(anon, manager, pid, path)
         print("PASS: pending -> manager approval -> public listing, private fields and image protection.")
     finally:
         # Only the exact synthetic object and the two generated IDs are removed.
         cleanup_failed = False
         try:
+            if check_freeze:
+                manager.rest("PATCH", "properties", {"id":"eq."+pid,"status":"eq.approved"},
+                             {"status":"pending"}, prefer="return=minimal")
+                manager.rest("DELETE", "property_images", {"property_id":"eq."+pid}, prefer="return=minimal")
             status, _ = manager.call("DELETE", f"/storage/v1/object/{BUCKET}", {"prefixes": [path]})
             cleanup_failed = status not in (200, 204, 404)
         except Exception:

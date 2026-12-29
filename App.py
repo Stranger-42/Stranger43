@@ -353,6 +353,21 @@ def admin_page(sb):
     x,y,z=st.columns(3); x.metric("قيد المراجعة",len(pending)); y.metric("منشور",sum(p["status"]=="approved" for p in props)); z.metric("طلبات الباحثين",len(reqs))
     t1,t2,t3,t4,t5=st.tabs(["مراجعة الإعلانات","طلبات الباحثين والمطابقة","استفسارات العملاء","وارد واتساب","طابور النشر"])
     with t1:
+        with st.expander("سحب إعلان منشور لإعادة المراجعة"):
+            st.caption("يختفي الإعلان من الموقع وتُلغى مهام النشر الحالية حتى اعتماد نسخة جديدة.")
+            for listing in props:
+                if listing["status"] != "approved":
+                    continue
+                if st.button(f"سحب #{listing['listing_number']} · {listing['title']}",
+                             key=f"withdraw_{listing['id']}_{listing['updated_at']}"):
+                    try:
+                        result = sb.table("properties").update({"status":"pending"}).eq(
+                            "id", listing["id"]).eq("status","approved").eq("updated_at",listing["updated_at"]).execute()
+                        if result.data:
+                            st.rerun()
+                        st.warning("تغيّر الإعلان. حدّث الصفحة قبل السحب.")
+                    except Exception:
+                        st.error("تعذّر سحب الإعلان.")
         if not pending: st.info("لا توجد إعلانات بانتظار المراجعة.")
         for p in pending:
             with st.expander(f"{p['title']} — #{p.get('listing_number','')}",expanded=True):
@@ -367,10 +382,10 @@ def admin_page(sb):
                 note=st.text_input("ملاحظة الرفض",key=f"note_{p['id']}")
                 c1,c2=st.columns(2)
                 with c1:
-                    if st.button("موافقة ونشر",key=f"ok_{p['id']}",use_container_width=True):
+                    if st.button("موافقة ونشر",key=f"ok_{p['id']}_{p['updated_at']}",use_container_width=True):
                         now=datetime.now(timezone.utc).isoformat()
                         try:
-                            result=sb.table("properties").update({"status":"approved","approved_at":now,"published_at":now,"admin_notes":None}).eq("id",p["id"]).eq("status","pending").execute()
+                            result=sb.table("properties").update({"status":"approved","approved_at":now,"published_at":now,"admin_notes":None}).eq("id",p["id"]).eq("status","pending").eq("updated_at",p["updated_at"]).execute()
                             if not result.data: st.warning("لم تتغير حالة الإعلان؛ حدّث الصفحة."); continue
                             st.success("تم اعتماد الإعلان للموقع."); st.rerun()
                         except Exception as e: st.error(f"تعذر النشر: {e}")

@@ -88,3 +88,79 @@ def exercise_review(anon, server, sessions, message_id):
     status,_=create(manager,payload)
     require(status==409,"Deleted prior draft could be recreated")
     print("PASS: duplicate tombstone after property removal",flush=True)
+
+
+def exercise_freeze(anon, manager, pid, path, sessions):
+    """Only called on an isolated synthetic property with one attached PNG."""
+    from staging_smoke import BUCKET, PNG
+    prop = {"id": "eq." + pid}
+    images = {"property_id": "eq." + pid}
+    endpoint = f"/storage/v1/object/{BUCKET}/{path}"
+
+    def read(api, table, filters):
+        code, rows = api.rest("GET", table, {**filters, "select":"*"})
+        require(code == 200, f"Freeze query failed {table} ({code})")
+        return rows
+
+    def change(fields):
+        return manager.rest("PATCH", "properties", prop, fields, prefer="return=minimal")[0]
+
+    def generation(n, cancelled):
+        jobs = read(manager, "publication_jobs", images)
+        require(len(jobs) == 4 and all(j["approval_generation"] == n and
+                (j["state"] == "cancelled") == cancelled for j in jobs), "Stale generation")
+
+    public = read(anon, "published_properties", prop)
+    photos = read(anon, "published_property_images", images)
+    require(len(photos) == 1, "Expected approved image")
+    for patch in ({"price_jod": 999}, {"description":"unreviewed"}, {"title":"changed"},
+                  {"neighborhood":"changed"}, {"area_sqm":111}, {"status":"pending","bedrooms":3}):
+        require(change(patch) == 400, "Approved field changed")
+    require(change({"admin_notes":"private-note","address_private":"new private address"}) in (200,204),
+            "Authorized private edits blocked")
+    for api in (anon, sessions["ordinary"], sessions["inactive"], manager):
+        if api is not manager:
+            api.rest("PATCH", "properties", prop, {"price_jod":7, "status":"pending"}, prefer="return=minimal")
+        api.rest("PATCH", "property_images", images, {"alt_text":"new"}, prefer="return=minimal")
+        api.rest("DELETE", "property_images", images, prefer="return=minimal")
+        api.rest("POST", "property_images", body={"property_id":pid, "bucket_id":BUCKET,
+            "object_path":f"incoming/{pid}/{uuid.uuid4().hex}.png"}, prefer="return=minimal")
+        code, _ = api.call("PUT", endpoint, PNG+b"changed", binary=True)
+        require(code >= 400, f"Approved object overwritten ({code})")
+        api.call("DELETE", f"/storage/v1/object/{BUCKET}", {"prefixes":[path]})
+        require(manager.call("GET", endpoint, raw_response=True) == (200, PNG), "Object changed or removed")
+    require(public == read(anon,"published_properties",prop) and photos == read(anon,"published_property_images",images),
+            "Approved content changed or private data leaked")
+    generation(1, False)
+    require(change({"status":"pending"}) in (200,204), "Withdrawal failed")
+    generation(1, True)
+    require(not read(anon,"published_properties",prop) and not read(anon,"published_property_images",images),
+            "Withdrawn data remained visible")
+    require(anon.call("POST", f"/storage/v1/object/sign/{BUCKET}/{path}", {"expiresIn":60})[0] >= 400,
+            "Withdrawn object could be signed")
+    require(change({"status":"approved","price_jod":12345}) == 400, "Combined edit/approval allowed")
+    require(change({"price_jod":12345,"description":"Revised"}) in (200,204), "Pending edit failed")
+    version = read(manager,"properties",prop)[0]["updated_at"]
+    code, _ = manager.rest("PATCH","property_images",images,{"alt_text":"Revised"},prefer="return=minimal")
+    require(code in (200,204), "Pending image edit denied")
+    code, rows = manager.rest("PATCH","properties",{**prop,"updated_at":"eq."+version},
+                              {"status":"approved"},prefer="return=representation")
+    require(code == 200 and rows == [], "Stale review allowed")
+    generation(1, True)
+    # Both requests must contend on the parent. Only one can succeed for the same review version.
+    version = read(manager,"properties",prop)[0]["updated_at"]
+    def racing(edit):
+        api = API(manager.url,manager.key,manager.token)
+        if edit:
+            return api.rest("PATCH","property_images",images,{"alt_text":"Race"},prefer="return=representation")
+        return api.rest("PATCH","properties",{**prop,"updated_at":"eq."+version},
+                        {"status":"approved"},prefer="return=representation")
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        edit, approval = pool.map(racing, [True, False])
+    require((edit[0] == 400 and approval[0] == 200 and approval[1])
+            or (edit[0] == 200 and edit[1] and approval == (200, [])), "Image approval race")
+    if not approval[1]:
+        require(change({"status":"approved"}) in (200,204), "Separate approval failed")
+    generation(2, False)
+    require(read(anon,"published_properties",prop)[0]["price_jod"] == 12345, "Revised price missing")
+    print("PASS: immutable approval, private edits, protected Storage, image race and new generation", flush=True)

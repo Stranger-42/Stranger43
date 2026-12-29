@@ -115,6 +115,8 @@ class CloudMediaFixture:
             _status(reply)
             meta = reply.metadata
             size, mime, digest = meta["file_size"], meta["mime_type"], meta["sha256"]
+            if isinstance(size, str) and re.fullmatch("[1-9][0-9]{0,7}", size):
+                size = int(size)
             if (meta["id"] != self._source.media_id or meta["messaging_product"] != "whatsapp"
                     or type(size) is not int or not 0 < size <= LIMITS[self._kind]
                     or mime not in _TYPES[self._kind] or not re.fullmatch("[a-fA-F0-9]{64}", digest)
