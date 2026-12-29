@@ -8,9 +8,10 @@ from hashlib import sha256
 from threading import Lock
 from typing import Callable, Iterable
 
+from whatsapp_audio import FixtureSpeech, InvalidAudio, MAX_INPUT, transcribe_fixture
 from whatsapp_inbox import SAFE_ID, InboxMessage
 
-LIMITS = {"image": 5 * 1024**2, "audio": 16 * 1024**2}
+LIMITS = {"image": 5 * 1024**2, "audio": MAX_INPUT}
 
 
 @dataclass(frozen=True, repr=False)
@@ -70,7 +71,7 @@ def _read(source, kind, item):
 
 class OfflineWorker:
     def __init__(self, account: str, phone: str, fetch: Callable[[Source], Download],
-                 transcribe: Callable[[bytes, str], str]):
+                 transcribe: FixtureSpeech | None = None):
         self._scope = account, phone
         self._fetch = fetch
         self._transcribe = transcribe
@@ -93,11 +94,11 @@ class OfflineWorker:
                 data = _read(source, msg.kind, item)
                 transcript = ""
                 if msg.needs_transcription:
-                    transcript = self._transcribe(data, item.mime)
+                    transcript = transcribe_fixture(data, item.mime, self._transcribe)
                     if not isinstance(transcript, str) or not transcript.strip() or len(transcript) > 4096:
                         return "retry"
                 self._saved[source] = (msg.kind, PrivateMedia(item.mime, data, transcript))
-            except InvalidMedia:
+            except (InvalidMedia, InvalidAudio):
                 return "rejected"
             except Exception:
                 # Never expose provider exception text, identifiers or payloads.

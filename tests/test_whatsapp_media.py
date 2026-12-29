@@ -7,6 +7,7 @@ from unittest import TestCase
 from unittest.mock import Mock
 
 from test_whatsapp_inbox import CONFIG, message, payload, signature
+from whatsapp_audio import FixtureSpeech
 from whatsapp_media import Download, OfflineWorker, PrivateMedia, Source
 from whatsapp_webhook_wsgi import PATH, create_application
 
@@ -29,7 +30,7 @@ class MediaTests(TestCase):
         self.app = create_application(CONFIG, self.queue.extend)
         self.fetch = Mock(side_effect=fixture)
         self.speech = Mock(return_value="نص خاص")
-        self.worker = OfflineWorker(CONFIG.account_id, CONFIG.phone_number_id, self.fetch, self.speech)
+        self.worker = OfflineWorker(CONFIG.account_id, CONFIG.phone_number_id, self.fetch, FixtureSpeech(self.speech))
 
     def post(self, raw, valid=True):
         start = Mock()
@@ -49,7 +50,7 @@ class MediaTests(TestCase):
         self.assertEqual(list(map(self.worker.process, self.queue)),
                          ["skipped", "saved", "saved", "skipped", "duplicate", "duplicate"])
         self.assertEqual(self.fetch.call_count, 2)
-        self.speech.assert_called_once_with(OGG, "audio/ogg")
+        self.speech.assert_called_once_with(bytes(640), sample_rate=16000, language="ar")
         self.assertNotIn("نص خاص", repr(PrivateMedia("audio/ogg", OGG, "نص خاص")))
 
     def test_scope_and_concurrent_reuse(self):

@@ -8,6 +8,7 @@ from base64 import b64decode
 from staging_smoke import PNG, require, review_fixture
 
 from local_webhook_flow import SCOPE
+from whatsapp_audio import FixtureSpeech, transcribe_fixture
 from whatsapp_media import Download, Source, _read
 
 OGG = b64decode(
@@ -48,7 +49,7 @@ class SyntheticWorker:
                 digest, mime = item.digest, item.mime.split(";")[0]
                 transcript = None
                 if job["kind"] == "audio" and not job["transcribed"]:
-                    transcript = self.transcribe(data, mime)
+                    transcript = transcribe_fixture(data, mime, self.transcribe)
                     require(isinstance(transcript, str) and transcript.strip() and len(transcript) <= 4096,
                             "Invalid transcription")
                 path = step(self.api, mid, "prepare", p_lease=lease, p_digest=digest,
@@ -156,8 +157,8 @@ def exercise_media(anon, server, sessions, item, container, received, media):
 
     audio = received["audio"]
     calls = []
-    def speech(data, mime):
-        require(data == OGG and mime == "audio/ogg", "Invalid speech input")
+    def speech(data, *, sample_rate, language):
+        require(data == bytes(640) and sample_rate == 16000 and language == "ar", "Invalid speech input")
         calls.append(True)
         if len(calls) == 1:
             raise TimeoutError("Interrupted mock")
@@ -167,7 +168,7 @@ def exercise_media(anon, server, sessions, item, container, received, media):
         return Download(src, "audio/ogg", len(OGG), sha256(OGG).hexdigest(), (OGG,))
 
     def run_audio():
-        return SyntheticWorker(server, voice, read, upload, speech, scope=SCOPE).run(audio)
+        return SyntheticWorker(server, voice, read, upload, FixtureSpeech(speech), scope=SCOPE).run(audio)
 
     require([run_audio() for _ in range(4)] == ["pending", "pending", "complete", "duplicate"],
             "Audio recovery failed")
@@ -184,7 +185,7 @@ def exercise_media(anon, server, sessions, item, container, received, media):
                 "Transcript leaked")
         status, _ = api.call("GET", endpoint + uploads[-1], raw_response=True)
         require(status in (400, 401, 403, 404), "Audio leaked")
-    print("PASS: interrupted mock speech, verified private Ogg and protected transcript", flush=True)
+    print("PASS: decoded 20ms Opus to 640 PCM bytes, interrupted mock speech, verified private Ogg and protected transcript", flush=True)
 
     from whatsapp_review import selected_preview
     manager = sessions["active"]

@@ -35,6 +35,13 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
+      - name: Ensure system Opus decoder
+        run: |
+          if ! test -x /usr/bin/ffmpeg; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends ffmpeg
+          fi
+          test -x /usr/bin/prlimit
       - uses: supabase/setup-cli@v1
         with:
           version: 2.79.0
