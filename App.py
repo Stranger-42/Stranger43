@@ -333,7 +333,7 @@ def publication_panel(sb, properties):
         st.info("طابور النشر التجريبي غير متاح في هذه البيئة.")
         return
     channel_ar={"website":"الموقع","facebook":"فيسبوك","whatsapp_groups":"مجموعات واتساب","whatsapp_customers":"إشعارات العملاء"}
-    state_ar={"published":"منشور على الموقع","manual_share":"مشاركة يدوية","blocked":"بانتظار الربط وموافقة العميل","cancelled":"ملغى"}
+    state_ar={"published":"منشور على الموقع","manual_share":"مشاركة يدوية","blocked":"الإرسال محجوب","cancelled":"ملغى"}
     by_id={p["id"]:p for p in properties}
     if not jobs: st.info("لا توجد إعلانات معتمدة في الطابور.")
     for job in jobs:
@@ -343,8 +343,6 @@ def publication_panel(sb, properties):
             share=public_share_text(p,secret("PUBLIC_APP_URL"))
             if share and job["channel"]=="whatsapp_groups":
                 st.link_button("فتح المشاركة يدوياً",whatsapp_share_url(share),use_container_width=True)
-            elif share and job["channel"]=="facebook":
-                st.code(share,language=None)
 
 
 def admin_page(sb):

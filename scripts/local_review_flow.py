@@ -64,7 +64,7 @@ def exercise_review(anon, server, sessions, message_id):
         require(status in (200,204,400,401,403),f"Unexpected approval attempt {status}")
     require(jobs()==[] and get(anon,"published_properties")==[],"Unauthorized approval generated jobs")
     require(set_status("approved") in (200,204),"Manager approval failed")
-    expected={"website":"published","facebook":"manual_share","whatsapp_groups":"manual_share","whatsapp_customers":"blocked"}
+    expected={"website":"published","facebook":"blocked","whatsapp_groups":"manual_share","whatsapp_customers":"blocked"}
     require_states(expected,1)
     public=get(anon,"published_properties")
     require(len(public)==1 and public[0]["status"]=="approved" and public[0]["description"]=="Reviewed public details"
