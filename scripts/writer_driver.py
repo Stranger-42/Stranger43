@@ -21,10 +21,10 @@ def native_tls(data):
 
 def check_driver(data, password, read, tls):
     import psycopg
-    from whatsapp_inbox import receive_webhook
-    from whatsapp_writer_adapter import isolated_text_store
+    from whatsapp_writer_wsgi import writer_application
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
-    from test_whatsapp_inbox import CONFIG, message, payload, signature
+    from test_whatsapp_inbox import message, payload
+    from test_writer_wsgi import ARGS, post, reviewed
 
     assert psycopg.__version__ == "3.2.13"
     options = dict(hostaddr="127.0.0.1", host="writer.localhost", port=57431,
@@ -80,13 +80,14 @@ def check_driver(data, password, read, tls):
             raise AssertionError("Writer controls scope")
     print("PASS: RPC account, phone and media denied individually and in mixed batches, no partial rows or policy edits")
     sessions.clear()
-    store = isolated_text_store(connect=connect)
+    with reviewed(connect):
+        app = writer_application(**ARGS)
     for batch, expected in [
         ([message()], 200), ([message()], 200),
         ([message(number=2), message(text={"body": "conflict"})], 503),
     ]:
         raw = payload(*batch)
-        assert receive_webhook(raw, signature(raw), CONFIG, store, text_only=True).status == expected
+        assert post(app, raw)[0] == expected
         assert sessions[-1].closed
         assert read("select wa_message_id from public.whatsapp_messages "
                     "where wa_message_id like 'wamid.synthetic.%';") == "wamid.synthetic.1"
@@ -97,7 +98,7 @@ def check_driver(data, password, read, tls):
             raise AssertionError("Direct access")
         except psycopg.errors.InsufficientPrivilege:
             db.rollback()
-    print("PASS: Psycopg signed webhook 200/200/503, committed replay, atomic conflict and denied read")
+    print("PASS: WSGI Psycopg signed webhook 200/200/503, committed replay, atomic conflict and denied read")
 
 
 def run_isolated(data, password, read, tls):
