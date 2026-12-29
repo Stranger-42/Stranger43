@@ -5,6 +5,10 @@ on:
     branches:
       - feature/aqaba-real-estate-v1
     paths:
+      - 'supabase/staging/**'
+      - 'staging_inbox.py'
+      - 'scripts/check_staging_inbox.py'
+      - 'deployment_config.py'
       - '.github/workflows/supabase-isolated.yml'
       - 'scripts/local_supabase_smoke.py'
       - 'scripts/local_review_flow.py'
@@ -30,6 +34,10 @@ permissions:
 jobs:
   isolated-supabase:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [full, inbox]
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
@@ -69,7 +77,11 @@ jobs:
           if ! supabase start > "$dir/start.log" 2>&1; then echo "Local Supabase start failed"; exit 1; fi
           supabase status -o json > "$dir/status.json"
           echo "PASS: fresh local Supabase stack"
+      - name: Install empty text staging and recover synthetic inbox
+        if: matrix.profile == 'inbox'
+        run: python scripts/check_staging_inbox.py
       - name: Replay schema and WhatsApp RPC on local Unix socket
+        if: matrix.profile == 'full'
         shell: bash
         run: |
           set -euo pipefail
@@ -86,6 +98,7 @@ jobs:
           docker exec "$db" psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 -c "notify pgrst, 'reload schema';"
           echo "PASS: full replay and inbox RPC"
       - name: Exercise real local Auth REST Storage
+        if: matrix.profile == 'full'
         run: python scripts/local_supabase_smoke.py "$LOCAL_STACK_DIR/status.json"
       - name: Destroy disposable local stack
         if: always()

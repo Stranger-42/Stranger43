@@ -1,0 +1,73 @@
+-- Input to staging_inbox.py only. One empty project, one installation.
+begin;
+set local search_path = pg_catalog;
+set local lock_timeout = '4s';
+set local statement_timeout = '30s';
+do $guard$
+begin
+  if not (@TARGET@) or current_user <> 'postgres' or current_database() <> 'postgres'
+     or not pg_try_advisory_xact_lock(638525802) then
+    raise exception 'Wrong or busy target';
+  end if;
+  if to_regnamespace('private') is not null
+     or exists(select from pg_class where relnamespace='public'::regnamespace)
+     or exists(select from pg_proc where pronamespace='public'::regnamespace)
+     or exists(select from pg_type where typnamespace='public'::regnamespace)
+     or exists(select from auth.users) or exists(select from storage.buckets)
+     or exists(select from storage.objects)
+     or exists(select from pg_policies where schemaname='storage' and tablename in ('objects','buckets'))
+     or not (select relrowsecurity from pg_class where oid='storage.objects'::regclass)
+     or not exists(select from pg_roles where rolname='service_role' and rolbypassrls)
+     or exists(select from pg_roles where rolname in ('anon','authenticated') and (rolsuper or rolbypassrls))
+  then raise exception 'Expected pristine Supabase baseline'; end if;
+end $guard$;
+
+create schema private;
+revoke all on schema private from public, anon, authenticated, service_role;
+create table public.whatsapp_messages (
+  id uuid primary key default gen_random_uuid(),
+  wa_message_id text not null unique,
+  sender_phone text not null,
+  message_text text not null,
+  media_metadata jsonb not null check (media_metadata='[]'::jsonb),
+  raw_payload jsonb check (raw_payload is null),
+  processing_status text not null check (processing_status='received'),
+  received_at timestamptz not null default now()
+);
+
+@INTAKE@
+
+alter table public.whatsapp_messages add constraint staging_text_only
+  check (source_kind is not distinct from 'text');
+revoke all on public.whatsapp_messages from public, anon, authenticated, service_role;
+grant select (source_digest,wa_message_id), insert
+  (wa_message_id,sender_phone,message_text,media_metadata,raw_payload,processing_status,
+   source_account_id,source_phone_number_id,source_timestamp,source_kind,source_media_id,source_digest)
+  on public.whatsapp_messages to service_role;
+revoke all on function private.protect_whatsapp_source() from service_role;
+
+insert into storage.buckets(id,name,public,file_size_limit,allowed_mime_types)
+values ('wa-private-media','wa-private-media',false,16777216,array['image/png','image/jpeg','audio/ogg']);
+create policy wa_private_media_only on storage.objects as restrictive for all to anon, authenticated
+using (bucket_id <> 'wa-private-media') with check (bucket_id <> 'wa-private-media');
+
+do $check$
+declare r text;
+begin
+  foreach r in array array['anon','authenticated'] loop
+    if has_any_column_privilege(r,'public.whatsapp_messages','select,insert,update,references')
+       or has_table_privilege(r,'public.whatsapp_messages','delete,truncate,trigger')
+       or has_function_privilege(r,'public.store_whatsapp_intake(jsonb)','execute')
+       or has_function_privilege(r,'private.protect_whatsapp_source()','execute')
+       or has_schema_privilege(r,'private','usage') then
+      raise exception 'Unexpected intake privileges';
+    end if;
+  end loop;
+  if has_column_privilege('service_role','public.whatsapp_messages','message_text','select')
+     or not has_function_privilege('service_role','public.store_whatsapp_intake(jsonb)','execute')
+     or not (select relrowsecurity from pg_class where oid='public.whatsapp_messages'::regclass)
+     or exists(select from pg_policy where polrelid='public.whatsapp_messages'::regclass)
+  then raise exception 'Unexpected staging ACL'; end if;
+end $check$;
+notify pgrst, 'reload schema';
+commit;
