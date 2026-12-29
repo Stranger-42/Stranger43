@@ -19,6 +19,32 @@ create table private.wa_image_choices (
 alter table private.wa_image_choices enable row level security;
 revoke all on private.wa_image_choices from public,anon,authenticated,service_role;
 
+-- Return only internal message UUIDs and request state for this pending revision.
+create function public.list_wa_review_images(p_listing uuid,p_expected timestamptz)
+returns table(message_id uuid, requested boolean)
+language plpgsql stable security definer set search_path='' as $$
+begin
+  if auth.uid() is null or private.is_admin() is not true
+     or not exists(select 1 from public.admin_users where user_id=auth.uid() and active)
+  then raise exception 'Selection denied' using errcode='42501'; end if;
+  return query
+    select m.id, coalesce(c.revision=p_expected,false)
+    from public.properties p
+    join private.whatsapp_draft_links l on l.property_id=p.id
+    join public.whatsapp_messages m on m.id=l.message_id and m.property_id=p.id
+    join private.wa_media_jobs w on (w.account,w.phone,w.sender,w.media,w.kind)=
+      (m.source_account_id,m.source_phone_number_id,m.sender_phone,m.source_media_id,m.source_kind)
+    join storage.objects o on o.bucket_id='wa-private-media' and o.name=w.object_key
+    left join private.wa_image_choices c on c.listing=p.id and c.message=m.id
+    where p.id=p_listing and p.status='pending' and p.updated_at=p_expected
+      and w.kind='image' and w.state='complete' and w.mime in ('image/png','image/jpeg')
+      and c.verified_object is null
+    order by m.id limit 20;
+end $$;
+revoke all on function public.list_wa_review_images(uuid,timestamptz)
+  from public,anon,authenticated,service_role;
+grant execute on function public.list_wa_review_images(uuid,timestamptz) to authenticated;
+
 create function public.select_wa_review_image(p_listing uuid,p_message uuid,
   p_expected timestamptz,p_confirm boolean) returns boolean
 language plpgsql security definer set search_path='' as $$
@@ -35,6 +61,7 @@ begin
     join private.wa_media_jobs w on (w.account,w.phone,w.sender,w.media,w.kind)=
       (m.source_account_id,m.source_phone_number_id,m.sender_phone,m.source_media_id,m.source_kind)
     where l.property_id=p_listing and l.message_id=p_message and w.kind='image'
+      and exists(select 1 from storage.objects o where o.bucket_id='wa-private-media' and o.name=w.object_key)
       and w.state='complete' and w.mime in ('image/png','image/jpeg');
   if not found then return false; end if;
   insert into private.wa_image_choices as c(listing,message,job,reviewer,revision,output_path)

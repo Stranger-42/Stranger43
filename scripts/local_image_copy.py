@@ -1,4 +1,5 @@
 """CI only. The disposable DB socket never becomes an app credential."""
+from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 import json
 import re
@@ -17,12 +18,19 @@ def exercise_copy(anon, server, sessions, container, pid, mid, other, rev, origi
         args = dict(p_listing=pid,p_message=mid,p_expected=rev,p_confirm=True)
         return api.rest("POST","rpc/select_wa_review_image",body={**args,**overrides})
 
+    def options(api, listing=pid):
+        return api.rest("POST","rpc/list_wa_review_images",body=dict(p_listing=listing,p_expected=rev))
+
     for api in (anon,sessions["ordinary"],sessions["inactive"],server):
+        require(options(api)[0] in (401,403,404),"Image options leaked")
         require(choose(api)[0] in (401,403,404),"Unauthorized image selection")
     require(choose(manager,p_confirm=False)[0]==403,"Missing image confirmation")
     require(choose(manager,p_message=other)==(200,False),"Unlinked image selected")
     require(choose(manager,p_expected="2000-01-01T00:00:00Z")== (200,False),"Stale choice")
-    require(choose(manager)==(200,True) and choose(manager)==(200,False),"Duplicate choice")
+    require(options(manager,other)==(200,[]) and choose(manager,p_listing=other)==(200,False),
+            "Wrong listing accepted")
+    ready = (200,[{"message_id":mid,"requested":False}])
+    require(options(manager)==ready,"Eligibility or projection failed")
 
     def sql(statement):
         result = subprocess.run(["docker","exec","-i",container,"psql","-XAtq","-U","postgres",
@@ -31,6 +39,25 @@ def exercise_copy(anon, server, sessions, container, pid, mid, other, rev, origi
         require(result.returncode==0,"Isolated image worker transaction failed")
         return result.stdout.strip()
 
+    # Only in this disposable stack, model a job that lost its complete status.
+    for state in ("failed","pending"):
+        sql(f"update private.wa_media_jobs set state='{state}' where original_id='{UUID(mid)}';")
+        require(options(manager)==(200,[]) and choose(manager)==(200,False),"Unready image selectable")
+    sql(f"update private.wa_media_jobs set state='complete' where original_id='{UUID(mid)}';")
+    require(options(manager)==ready,"Eligible image missing")
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        attempt = pool.submit(choose,manager)
+        edit = pool.submit(manager.rest,"PATCH","properties",{"id":"eq."+pid},
+                           {"admin_notes":"synthetic edit"},prefer="return=representation")
+        code, changed = edit.result()
+        require(code==200 and len(changed)==1 and attempt.result()[0]==200,"Concurrent edit failed")
+    require(options(manager)==(200,[]) and choose(manager)==(200,False),"Stale selection accepted")
+    rev = changed[0]["updated_at"]
+    require(options(manager)==ready and choose(manager)==(200,True) and choose(manager)==(200,False),
+            "Fresh choice or duplicate guard failed")
+    require(options(manager)==(200,[{"message_id":mid,"requested":True}]),"Request status missing")
+    print("PASS: manager-only image options, incomplete/failed exclusion, concurrent revision and request status",
+          flush=True)
     where = f"c.listing='{UUID(pid)}' and c.message='{UUID(mid)}'"
     job = json.loads(sql(f"""select json_build_object('source',j.object_key,'mime',j.mime,
          'digest',j.digest,'path',c.output_path)

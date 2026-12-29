@@ -24,7 +24,7 @@ messages = [dict(id=str(uuid.UUID(int=i << 96)), source_account_id="fake",
                  processing_status="received", source_kind="text", message_text=t)
             for i,t in enumerate(["فيلا للبيع", "المساحة 120 م²"],1)]
 st.session_state.setdefault("phase", "pending")
-pending = dict(items[0],owner_contact_name="تجريبي",owner_contact_phone="—",status=st.session_state.phase,updated_at="fixture")
+pending = dict(items[0],submission_source="whatsapp",owner_contact_name="تجريبي",owner_contact_phone="—",status=st.session_state.phase,updated_at="fixture")
 sb = MagicMock()
 
 
@@ -44,6 +44,17 @@ def table(name):
 
 
 def rpc(name, body):
+    if name in ("list_wa_review_images","select_wa_review_image"):
+        assert body["p_listing"]==pending["id"] and body["p_expected"]=="fixture"
+        response = MagicMock()
+        mid = str(uuid.UUID(int=123456789 << 96))
+        if name == "list_wa_review_images":
+            response.execute.return_value.data = [dict(message_id=mid,requested=st.session_state.get("picked",False))]
+        else:
+            assert body["p_message"]==mid and body["p_confirm"] is True
+            st.session_state.picked = True
+            response.execute.return_value.data = True
+        return response
     if name == "preview_wa_audio":
         assert len(body["p_messages"]) == 2 and body["p_confirmed"]
         response = MagicMock()

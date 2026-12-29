@@ -384,7 +384,51 @@ def remember_review(listing, revision):
     st.session_state["approval_request"] = (listing, revision)
 
 
+def remember_image_choice(pid, mid, revision, checkbox):
+    if st.session_state.get(checkbox) is True:
+        st.session_state["image_choice"] = (pid, mid, revision)
+
+
+def image_choices(sb, listing):
+    if listing.get("submission_source") != "whatsapp" or listing["status"] != "pending":
+        return
+    pid, revision = listing["id"], listing["updated_at"]
+    try:
+        rows = sb.rpc("list_wa_review_images", {
+            "p_listing": pid, "p_expected": revision}).execute().data
+    except Exception:
+        st.caption("تعذّر تحميل صور واتساب المؤهلة.")
+        return
+    if not rows:
+        return
+    with st.expander("اختيار صورة واتساب للمراجعة"):
+        st.caption("معاينة النسخة تتطلب تفعيل عامل آمن. الاختيار وحده لا ينسخ الصورة ولا ينشرها.")
+        for index, row in enumerate(rows, 1):
+            mid = row["message_id"]
+            label = f"صورة {index} · {mid[:8]}"
+            if row["requested"]:
+                st.info(label + " · سُجّل الطلب بانتظار المعالجة")
+                continue
+            st.write(label + " · مؤهلة للاختيار")
+            key = f"wa_choice_{pid}_{mid}_{revision}"
+            confirmed = st.checkbox("أؤكد اختيار هذه الصورة للمراجعة", value=False, key=key)
+            st.button("تسجيل اختيار الصورة", key=key+"_submit", disabled=not confirmed,
+                      on_click=remember_image_choice, args=(pid,mid,revision,key), width="stretch")
+
+
 def admin_page(sb):
+    choice = st.session_state.pop("image_choice", None)
+    if choice:
+        try:
+            ok = sb.rpc("select_wa_review_image", {
+                "p_listing":choice[0], "p_message":choice[1], "p_expected":choice[2],
+                "p_confirm":True}).execute().data
+            if ok is True:
+                st.info("سُجّل طلب المراجعة فقط. لم تُنسخ الصورة أو تُنشر.")
+            else:
+                st.warning("تغيّرت المسودة أو لم تعد الصورة متاحة للاختيار. راجع الحالة مجدداً.")
+        except Exception:
+            st.error("تعذّر تأكيد طلب الصورة. تحقّق من الحالة والصلاحيات.")
     request = st.session_state.pop("approval_request", None)
     if request:
         try:
@@ -436,6 +480,7 @@ def admin_page(sb):
                     else:
                         images_ready = False
                         st.warning("تعذّر تحميل الصورة للمراجعة.")
+                image_choices(sb, p)
                 note=st.text_input("ملاحظة الرفض",key=f"note_{p['id']}")
                 c1,c2=st.columns(2)
                 with c1:
