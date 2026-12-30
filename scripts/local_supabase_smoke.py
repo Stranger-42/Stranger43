@@ -132,12 +132,44 @@ def run():
     status, rows = manager.rest("GET", "whatsapp_messages", {"select": "id", "wa_message_id": "eq." + new["message_id"]})
     require(status == 200 and rows == [], "Failed batch did not roll back")
     print("PASS: real PostgREST WhatsApp RPC authorization, concurrent replay, privacy and atomic rollback", flush=True)
-    exercise_review(anon, server, sessions, records[0]["id"])
+
     fixture = dict(item, account_id=SCOPE[0], phone_number_id=SCOPE[1])
     ids, media = exercise_webhook(anon, server, sessions, fixture)
     exercise_media(anon, server, sessions, fixture, container, ids, media)
     exercise_notices(anon, server, sessions, accounts, container)
+    # Last only: the disposable proof moves the old service RPC out of public.
+    require(rpc(server, [dict(item, message_id="fixture")]) == (200, 1), "Writer guard fixture")
+    writer_review(container, anon, sessions, item, server)
     print("PASS: isolated Supabase Auth + REST + Storage integration", flush=True)
+
+
+def writer_review(container, anon, sessions, item, server):
+    writer = (Path(__file__).resolve().parents[1] / "supabase/staging/writer.sql.in").read_text()
+    source = dict(item, account_id="123456", phone_number_id="987654", message_id="wamid.writer.review")
+    batch = json.dumps([source])
+    assert "'" not in batch
+    sql = ("begin; set local aqaba.writer_proof='disposable';\n" +
+           writer.replace("@TARGET@", "inet_client_addr() is null") + """
+        do $$begin
+          if has_column_privilege('ci_wa_writer','public.properties','owner_contact_phone','select')
+             or has_column_privilege('ci_wa_writer','public.whatsapp_messages','sender_phone','select')
+          then raise exception 'Owner data accessible'; end if;
+        end$$;
+        set local role ci_wa_writer;
+        """ + f"select ci_intake.store_whatsapp_intake('{batch}'::jsonb);\n" * 2 + "commit;")
+    result = subprocess.run(["docker","exec","-i",container,"psql","-XqAt","-U","postgres",
+                             "-d","postgres","-v","ON_ERROR_STOP=1"], input=sql, text=True,
+                            stdout=subprocess.PIPE, check=True)
+    require(result.stdout.splitlines()==["1","1"], "Writer acknowledgements")
+    manager = sessions["active"]
+    query = dict(select="id,message_text,sender_phone", wa_message_id="eq."+source["message_id"])
+    status, rows = manager.rest("GET","whatsapp_messages",query)
+    require(status==200 and len(rows)==1 and rows[0]["message_text"]==source["text"], "Writer inbox")
+    for client in (anon,sessions["ordinary"],sessions["inactive"]):
+        status, data = client.rest("GET","whatsapp_messages",query)
+        require(status in (401,403) or (status==200 and data==[]), "Writer source exposed")
+    exercise_review(anon, server, sessions, rows[0]["id"])
+    print("PASS: restricted writer replay through Auth review, approval, manual/blocked channels and withdrawal")
 
 
 if __name__ == "__main__":
