@@ -93,7 +93,7 @@ def check():
     wrapper = (folder / "auth_wrapper.sql.in").read_text()
     # Diagnostic labels only on disposable CI. Never include claims or identities.
     predicates = wrapper.split(" if session_user", 1)[1].split(" then raise insufficient_privilege", 1)[0]
-    checks = ("session_user" + predicates).strip().replace(" or current_setting", "\\n or current_setting").split("\\n or ")
+    checks = ("session_user" + predicates).strip().split(" or ")
     labels = ("session", "current_role", "role", "iss", "aud", "anonymous", "sub", "uid", "binding")
     assert len(checks) == len(labels)
     diagnostic = "case " + " ".join(f"when {test} then '{label}'" for test, label in zip(checks, labels)) + " else 'Denied' end"
