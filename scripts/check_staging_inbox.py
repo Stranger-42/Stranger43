@@ -28,6 +28,68 @@ def run(sql, error=None):
     return result.stdout
 
 
+def check_review():
+    template = (Path(__file__).resolve().parents[1] /
+                "supabase/staging/text_review.sql.in").read_text()
+    assert template.endswith("commit;\n") and template.count("commit;") == 1
+    draft = template.removesuffix("commit;\n").replace(
+        "@TARGET@", "inet_client_addr() is null").replace(
+        "@ACCOUNT@", "123456").replace("@PHONE@", "987654")
+    run(draft.replace("inet_client_addr() is null", "false"), "Wrong or busy target")
+    run(draft.replace("987654", "bad"), "Invalid source")
+    run("begin; create table public.decoy(i int);\n" + draft, "Expected pristine")
+    run(draft + draft, "Expected pristine")
+    # CI postgres alone may assume the locked role in this rolled-back transaction.
+    checks = """
+grant aq_text_writer to postgres;
+set local role aq_text_writer;
+do $test$
+declare
+  m jsonb := '{"account_id":"123456","phone_number_id":"987654","message_id":"a",
+    "sender_id":"synthetic","kind":"text","timestamp":1,"text":"sample","media_id":""}';
+  bad jsonb;
+  q text;
+begin
+  foreach q in array array['select * from private.whatsapp_messages',
+    'insert into private.whatsapp_messages default values',
+    'update private.whatsapp_messages set message_text=null',
+    'delete from private.whatsapp_messages',
+    'create table aq_intake.unwanted(i int)'] loop
+    begin
+      execute q;
+      raise exception 'Privilege leak';
+    exception when insufficient_privilege then null; end;
+  end loop;
+  for i in 1..2 loop
+    if aq_intake.store_whatsapp_intake(jsonb_build_array(m)) is distinct from 1
+      then raise exception 'Wrong ack'; end if;
+  end loop;
+  foreach bad in array array['{"account_id":"9"}'::jsonb,'{"phone_number_id":"9"}',
+     '{"kind":"image","media_id":"m"}','{"text":"conflict"}'] loop
+    begin
+      perform aq_intake.store_whatsapp_intake(jsonb_build_array(
+        m || '{"message_id":"second"}'::jsonb,m || bad));
+      raise exception 'Bad batch accepted';
+    exception when invalid_parameter_value or unique_violation then null; end;
+  end loop;
+end $test$;
+reset role;
+do $$begin
+ if (select count(*) from private.whatsapp_messages)<>1 or
+    not exists(select from private.whatsapp_messages where wa_message_id='a' and message_text='sample')
+ then raise exception 'Replay or partial write'; end if;
+end$$;
+rollback;
+"""
+    run(draft + checks)
+    assert run("select to_regnamespace('aq_intake') is null and "
+               "to_regrole('aq_text_writer') is null and to_regrole('aq_text_owner') is null "
+               "and to_regnamespace('private') is null;").strip() == "t"
+    print("PASS: locked staging draft, target/baseline, ACL, source, replay, atomicity, rollback")
+
+
+check_review()
+
 sql = package().replace("@TARGET@", "inet_client_addr() is null")
 run("begin; create table public.decoy(i int);\n" + sql, "Expected pristine")
 run(sql)
