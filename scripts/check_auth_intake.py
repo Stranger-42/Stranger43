@@ -91,13 +91,6 @@ def check():
     print("PASS GoTrue signup, password sign-in and verified user, issuer, audience, role, sub")
     guard = (folder / "auth_admission.sql").read_text()
     wrapper = (folder / "auth_wrapper.sql.in").read_text()
-    # Diagnostic labels only on disposable CI. Never include claims or identities.
-    predicates = wrapper.split(" if session_user", 1)[1].split(" then raise insufficient_privilege", 1)[0]
-    checks = ("session_user" + predicates).strip().split(" or ")
-    labels = ("session", "current_role", "role", "iss", "aud", "anonymous", "sub", "uid", "binding")
-    assert len(checks) == len(labels)
-    diagnostic = "case " + " ".join(f"when {test} then '{label}'" for test, label in zip(checks, labels)) + " else 'Denied' end"
-    wrapper = wrapper.replace("message='Denied'", "message=(" + diagnostic + ")")
     sql(wrapper.replace("@TARGET@", target).replace("@UID@", uid)
         .replace("@ISSUER@", issuer).replace("@CHECK@", guard))
     print("effective auth schema/uid, wrapper schema/rpc, core schema/rpc, binding uid",
@@ -108,6 +101,14 @@ def check():
             has_schema_privilege('aq_text_writer','aq_intake','usage'),
             has_function_privilege('aq_text_writer','aq_intake.store_whatsapp_intake(jsonb)','execute'),
             has_column_privilege('aq_text_writer','aq_gate.allowed','uid','select')"""))
+    for subject, expected in ((other_uid, "0"), (uid, "1")):
+        assert sql(f"""begin;
+            grant aq_text_writer to postgres;
+            set local role aq_text_writer;
+            set local request.jwt.claims = '{{"sub":"{subject}"}}';
+            select count(uid) from aq_gate.allowed;
+            rollback;""") == expected
+    print("PASS auth.uid RLS binding visibility other=0 service=1")
     for drift in ("create table public.buyer(id int); grant insert on public.buyer to authenticated;",
                   "create function public.review() returns integer language sql as $$select 1$$;"
                   "grant execute on function public.review() to authenticated;"):
@@ -161,7 +162,7 @@ def check():
             label = detail.get("message")
             state = detail.get("code", "")
             print("Unexpected rejection", code, state if re.fullmatch("[A-Z0-9]+", str(state)) else "-",
-                  label if label in labels or re.fullmatch(
+                  label if re.fullmatch(
                       r"permission denied for (schema|function|table|relation|policy) [a-z_]+", str(label))
                   else "other")
             raise AssertionError("Expected invalid intake values")

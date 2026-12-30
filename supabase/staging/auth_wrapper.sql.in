@@ -16,8 +16,8 @@ create schema aq_api;
 create schema aq_gate;
 revoke all on schema aq_api,aq_gate from public,anon,authenticated,service_role;
 grant usage on schema aq_api to authenticated;
-grant usage on schema aq_gate,auth to aq_text_writer;
-grant execute on function auth.uid() to aq_text_writer;
+grant usage on schema aq_gate to aq_text_writer;
+-- auth.uid() is resolved by the binding policy at creation. No auth schema grant.
 create table aq_gate.allowed(uid uuid primary key);
 revoke all on aq_gate.allowed from public,anon,authenticated,service_role,aq_text_writer;
 insert into aq_gate.allowed values ('@UID@');
@@ -35,8 +35,7 @@ begin
  or claims->>'aud' is distinct from 'authenticated'
  or claims->>'is_anonymous' is distinct from 'false'
  or claims->>'sub' is distinct from '@UID@'
- or auth.uid() is distinct from '@UID@'::uuid
- or not exists(select from aq_gate.allowed where uid=auth.uid())
+ or not exists(select 1 from aq_gate.allowed where uid='@UID@'::uuid)
  then raise insufficient_privilege using message='Denied'; end if;
  return aq_intake.store_whatsapp_intake(p_messages);
 end $fn$;

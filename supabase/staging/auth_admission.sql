@@ -10,7 +10,14 @@ begin
   or (r in ('anon','service_role') and has_function_privilege(r,'aq_api.accept_text(jsonb)','execute'))
   then raise exception 'ACL drift'; end if;
  end loop;
- if exists(select from pg_roles where rolname='aq_text_writer' and (rolcanlogin or rolbypassrls or rolsuper or rolinherit or rolcreaterole or rolcreatedb))
+ if not exists(select from pg_class where oid='aq_gate.allowed'::regclass
+    and relrowsecurity and relforcerowsecurity and relowner<>'aq_text_writer'::regrole)
+ or not has_function_privilege('aq_text_writer','auth.uid()','execute')
+ or (select count(*) from pg_policy where polrelid='aq_gate.allowed'::regclass)<>1
+ or not exists(select from pg_policy where polrelid='aq_gate.allowed'::regclass
+    and polname='own_binding' and polcmd='r' and polroles=array['aq_text_writer'::regrole::oid]
+    and pg_get_expr(polqual,polrelid)='(uid = auth.uid())')
+ or exists(select from pg_roles where rolname='aq_text_writer' and (rolcanlogin or rolbypassrls or rolsuper or rolinherit or rolcreaterole or rolcreatedb))
  or exists(select from pg_auth_members where member in ('aq_text_writer'::regrole,'authenticated'::regrole)
    or (roleid='aq_text_writer'::regrole and (set_option or inherit_option)))
  or exists(select from pg_policies where schemaname in ('storage','realtime','auth'))
