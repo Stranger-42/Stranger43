@@ -16,6 +16,7 @@ sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 from test_writer_wsgi import post, HOST
 from test_whatsapp_inbox import CONFIG, message, payload
 from whatsapp_webhook_wsgi import create_application, https_only
+from whatsapp_auth_http import AuthRPC
 from whatsapp_store import create_store_batch
 
 
@@ -83,10 +84,10 @@ def check():
         for name, expected in dict(sub=uid, iss=issuer, aud="authenticated",
                                    role="authenticated", is_anonymous=False).items():
             assert c.get(name) == expected, "Unexpected GoTrue claim: " + name
-        return uid, token
+        return uid, token, credentials
 
-    uid, service = signup()
-    other_uid, other = signup()
+    uid, service, login = signup()
+    other_uid, other, other_login = signup()
     assert uid != other_uid and sql("select count(*) from auth.users") == "2"
     print("PASS GoTrue signup, password sign-in and verified user, issuer, audience, role, sub")
     guard = (folder / "auth_admission.sql").read_text()
@@ -169,20 +170,27 @@ def check():
     assert count() == 0
     print("PASS anonymous, other, signature, UID spoofing, media and source rejection")
 
-    def rpc(params):
-        code, raw = api(params)
-        if code != 200:
-            raise RuntimeError("Rejected")
-        return json.loads(raw)
+    def adapter(subject, credentials):
+        return AuthRPC(status["API_URL"], subject, key, **credentials)
 
+    for bad in (adapter(uid, other_login), adapter(other_uid, other_login),
+                adapter(uid, login | {"password": secrets.token_urlsafe(32)})):
+        rejected = https_only(create_application(CONFIG, create_store_batch(bad), text_only=True), HOST)
+        assert post(rejected, payload(message())) == (503, b"Retry later")
+        assert count() == 0 and bad._session is None
+    rpc = adapter(uid, login)
     app = https_only(create_application(CONFIG, create_store_batch(rpc), text_only=True), HOST)
     seen = []
 
     def observe(status):
         seen.append((status, count()))
 
-    for _ in range(2):
-        assert post(app, payload(message()), on_status=observe)[0] == 200
+    assert post(app, payload(message()), on_status=observe)[0] == 200
+    access, refresh, _ = rpc._session
+    rpc._session = access, refresh, 0
+    assert post(app, payload(message()), on_status=observe)[0] == 200
+    assert rpc._session[1] != refresh
+    print("PASS Auth HTTP verified identity, refusal, refresh rotation and duplicate")
     conflict = payload(message(number=2), message(text={"body": "changed"}))
     assert post(app, conflict, on_status=observe) == (503, b"Retry later")
     assert seen == [(200, 1), (200, 1), (503, 1)]
