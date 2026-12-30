@@ -11,15 +11,16 @@ _FACTORIES = MappingProxyType({})
 
 
 def writer_application(*, ref, callback, config, schema):
-    if (type(config) is not WebhookConfig or schema != "ci_intake"
+    if (type(config) is not WebhookConfig or schema not in ("ci_intake", "aq_intake")
             or config.app_secret == config.verify_token
             or any(v.startswith("sb_secret_") for v in (config.app_secret, config.verify_token))):
         raise ValueError("Writer disabled")
-    reviewed_endpoint(ref=ref, host=f"db.{ref}.supabase.co", sslmode="verify-full")
+    reviewed_endpoint(ref=ref, host=f"db.{ref}.supabase.co",
+                      sslmode="verify-full", schema=schema)
     for (project, host, account, phone, namespace), connect in _FACTORIES.items():
         if (project == ref and namespace == schema and host and callable(connect)
                 and callback == f"https://{host}{PATH}"
                 and (account, phone) == (config.account_id, config.phone_number_id)):
-            store = isolated_text_store(connect=connect)
+            store = isolated_text_store(connect=connect, schema=schema)
             return https_only(create_application(config, store, text_only=True), host)
     raise ValueError("Writer disabled")

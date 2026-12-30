@@ -1,4 +1,4 @@
-"""Unregistered CI adapter. Only inject a trusted, fresh writer connection.
+"""Unregistered text adapter. Only inject a trusted, fresh writer connection.
 
 No driver, DSN, credentials or endpoint accepted from webhook data. Before
 any external integration isolate libpq from inherited PG*, service/pass files
@@ -10,10 +10,17 @@ import json
 from whatsapp_store import create_store_batch
 
 
-_SQL = "SELECT ci_intake.store_whatsapp_intake(%s::jsonb)"
+_CI_SQL = "SELECT ci_intake.store_whatsapp_intake(%s::jsonb)"
+_STAGING_SQL = "SELECT aq_intake.store_whatsapp_intake(%s::jsonb)"
 
 
-def isolated_text_store(*, connect):
+def isolated_text_store(*, connect, schema="ci_intake"):
+    if schema == "ci_intake":
+        statement = _CI_SQL
+    elif schema == "aq_intake":
+        statement = _STAGING_SQL
+    else:
+        raise ValueError("Unsupported writer schema")
     if not callable(connect):
         raise ValueError("Writer factory required.")
 
@@ -27,7 +34,7 @@ def isolated_text_store(*, connect):
                 if db.autocommit is not False:
                     raise ValueError("Transaction required.")
                 with closing(db.cursor()) as cursor:
-                    cursor.execute(_SQL, (data,))
+                    cursor.execute(statement, (data,))
                     (count,), = cursor.fetchall()
                     if type(count) is not int or count != len(records):
                         raise ValueError("Unconfirmed batch.")
