@@ -100,6 +100,14 @@ def check():
     wrapper = wrapper.replace("message='Denied'", "message=(" + diagnostic + ")")
     sql(wrapper.replace("@TARGET@", target).replace("@UID@", uid)
         .replace("@ISSUER@", issuer).replace("@CHECK@", guard))
+    print("effective auth schema/uid, wrapper schema/rpc, core schema/rpc, binding uid",
+          sql("""select has_schema_privilege('aq_text_writer','auth','usage'),
+            has_function_privilege('aq_text_writer','auth.uid()','execute'),
+            has_schema_privilege('authenticated','aq_api','usage'),
+            has_function_privilege('authenticated','aq_api.accept_text(jsonb)','execute'),
+            has_schema_privilege('aq_text_writer','aq_intake','usage'),
+            has_function_privilege('aq_text_writer','aq_intake.store_whatsapp_intake(jsonb)','execute'),
+            has_column_privilege('aq_text_writer','aq_gate.allowed','uid','select')"""))
     for drift in ("create table public.buyer(id int); grant insert on public.buyer to authenticated;",
                   "create function public.review() returns integer language sql as $$select 1$$;"
                   "grant execute on function public.review() to authenticated;"):
@@ -153,7 +161,9 @@ def check():
             label = detail.get("message")
             state = detail.get("code", "")
             print("Unexpected rejection", code, state if re.fullmatch("[A-Z0-9]+", str(state)) else "-",
-                  label if label in labels else "other")
+                  label if label in labels or re.fullmatch(
+                      r"permission denied for (schema|function|table|relation|policy) [a-z_]+", str(label))
+                  else "other")
             raise AssertionError("Expected invalid intake values")
     assert count() == 0
     print("PASS anonymous, other, signature, UID spoofing, media and source rejection")
