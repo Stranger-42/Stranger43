@@ -1,0 +1,51 @@
+-- Draft only. Attest project, org, primary, base revision and service UUID out of band.
+begin;
+set local search_path=pg_catalog,pg_temp;
+do $guard$
+begin
+ if (@TARGET@) is not true or pg_is_in_recovery() or current_database()<>'postgres'
+ or current_user<>'postgres' or not pg_try_advisory_xact_lock(638525802)
+ or not exists(select from auth.users where id='@UID@'::uuid and not is_anonymous and deleted_at is null and email_confirmed_at is not null)
+ or not exists(select from pg_roles where rolname='aq_text_writer' and not (rolcanlogin or rolbypassrls or rolsuper or rolinherit or rolcreaterole or rolcreatedb or rolreplication))
+ or exists(select from pg_auth_members where member='aq_text_writer'::regrole or (roleid='aq_text_writer'::regrole and (set_option or inherit_option)))
+ or not exists(select from pg_proc where oid='aq_intake.store_whatsapp_intake(jsonb)'::regprocedure and prosecdef and proowner='aq_text_owner'::regrole and prorettype='integer'::regtype)
+ or not (select relrowsecurity from pg_class where oid='private.whatsapp_messages'::regclass)
+ then raise exception 'Wrong baseline'; end if;
+end $guard$;
+create schema aq_api;
+create schema aq_gate;
+revoke all on schema aq_api,aq_gate from public,anon,authenticated,service_role;
+grant usage on schema aq_api to authenticated;
+grant usage on schema aq_gate,auth to aq_text_writer;
+grant execute on function auth.uid() to aq_text_writer;
+create table aq_gate.allowed(uid uuid primary key);
+revoke all on aq_gate.allowed from public,anon,authenticated,service_role,aq_text_writer;
+insert into aq_gate.allowed values ('@UID@');
+alter table aq_gate.allowed enable row level security;
+alter table aq_gate.allowed force row level security;
+grant select(uid) on aq_gate.allowed to aq_text_writer;
+create policy own_binding on aq_gate.allowed for select to aq_text_writer using(uid=auth.uid());
+create function aq_api.accept_text(p_messages jsonb) returns integer
+language plpgsql security definer set search_path=pg_catalog,pg_temp as $fn$
+declare claims jsonb := current_setting('request.jwt.claims',true)::jsonb;
+begin
+ if session_user <> 'authenticator' or current_setting('role') <> 'authenticated'
+ or claims->>'role' is distinct from 'authenticated'
+ or claims->>'iss' is distinct from '@ISSUER@'
+ or claims->>'aud' is distinct from 'authenticated'
+ or claims->>'is_anonymous' is distinct from 'false'
+ or claims->>'sub' is distinct from '@UID@'
+ or auth.uid() is distinct from '@UID@'::uuid
+ or not exists(select from aq_gate.allowed where uid=auth.uid())
+ then raise insufficient_privilege using message='Denied'; end if;
+ return aq_intake.store_whatsapp_intake(p_messages);
+end $fn$;
+revoke all on function aq_api.accept_text(jsonb) from public,anon,authenticated,service_role;
+grant execute on function aq_api.accept_text(jsonb) to authenticated;
+grant aq_text_writer to postgres;
+grant usage,create on schema aq_api to aq_text_writer;
+alter function aq_api.accept_text(jsonb) owner to aq_text_writer;
+revoke create on schema aq_api from aq_text_writer;
+revoke aq_text_writer from postgres;
+@CHECK@
+commit;

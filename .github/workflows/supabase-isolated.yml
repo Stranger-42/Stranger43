@@ -8,6 +8,7 @@ on:
       - 'supabase/staging/**'
       - 'staging_inbox.py'
       - 'scripts/check_staging_inbox.py'
+      - 'scripts/check_auth_intake.py'
       - 'deployment_config.py'
       - '.github/workflows/supabase-isolated.yml'
       - 'scripts/local_supabase_smoke.py'
@@ -37,7 +38,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        profile: [full, inbox]
+        profile: [full, inbox, auth-intake]
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
@@ -70,6 +71,16 @@ jobs:
           cd "$dir"
           supabase init
           python -c 'import os,re,pathlib; p=pathlib.Path("supabase/config.toml"); s=p.read_text(); s,n=re.subn(r"(?m)^project_id *=.*$", "project_id = \"aqaba-ci-" + os.environ["GITHUB_RUN_ID"] + "-" + os.environ["GITHUB_RUN_ATTEMPT"] + "\"", s); assert n==1; p.write_text(s)'
+          if [[ "${{ matrix.profile }}" == auth-intake ]]; then
+            python - <<'PY'
+          from pathlib import Path
+          import re, tomllib
+          p = Path('supabase/config.toml')
+          s, n = re.subn(r'(?m)^schemas *=.*$', 'schemas = ["aq_api"]', p.read_text())
+          assert n == 1 and tomllib.loads(s)['api']['schemas'] == ['aq_api']
+          p.write_text(s)
+          PY
+          fi
           test ! -e supabase/.temp/project-ref
           if docker inspect "supabase_db_$project" >/dev/null 2>&1; then echo "Refusing existing database container"; exit 1; fi
           # Local CLI-generated credentials only. Suppress startup output, which can contain keys.
@@ -77,6 +88,9 @@ jobs:
           if ! supabase start > "$dir/start.log" 2>&1; then echo "Local Supabase start failed"; exit 1; fi
           supabase status -o json > "$dir/status.json"
           echo "PASS: fresh local Supabase stack"
+      - name: Check GoTrue JWT and private text wrapper on a fresh stack
+        if: matrix.profile == 'auth-intake'
+        run: python scripts/check_auth_intake.py "$LOCAL_STACK_DIR/status.json"
       - name: Install empty text staging and recover synthetic inbox
         if: matrix.profile == 'inbox'
         run: python scripts/check_staging_inbox.py
