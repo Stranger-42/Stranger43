@@ -168,6 +168,14 @@ def writer_review(container, anon, sessions, item, server):
     for client in (anon,sessions["ordinary"],sessions["inactive"]):
         status, data = client.rest("GET","whatsapp_messages",query)
         require(status in (401,403) or (status==200 and data==[]), "Writer source exposed")
+    # The existing open-budget buyer test expects an otherwise empty catalog.
+    status, previous = manager.rest("GET", "properties", {"select":"id", "status":"eq.approved"})
+    require(status == 200, "Cannot enumerate earlier CI fixtures")
+    for listing in previous:
+        status, _ = manager.rest("PATCH", "properties", {"id":"eq."+listing["id"]},
+                                 {"status":"rejected"}, prefer="return=minimal")
+        require(status in (200,204), "Earlier fixture withdrawal failed")
+    require(anon.rest("GET", "published_properties", {"select":"id"}) == (200, []), "Catalog not isolated")
     exercise_review(anon, server, sessions, rows[0]["id"])
     print("PASS: restricted writer replay through Auth review, approval, manual/blocked channels and withdrawal")
 
