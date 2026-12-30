@@ -35,23 +35,25 @@ CONFIG = """
 https://:18443 {
     bind 127.0.0.1
     tls cert.pem key.pem
-    @bad not host 127.0.0.1
-    respond @bad 403
-    @spoof header Forwarded *
-    respond @spoof 403
-    @proto header X-Forwarded-Proto *
-    respond @proto 403
-    @host header X-Forwarded-Host *
-    respond @host 403
-    handle /webhooks/whatsapp {
-        reverse_proxy unix/@SOCKET@ {
-            header_up -Forwarded
-            header_up -X-Forwarded-*
-            header_up X-Edge-Scheme https
+    route {
+        @bad not host 127.0.0.1
+        respond @bad 403
+        @spoof header Forwarded *
+        respond @spoof 403
+        @proto header X-Forwarded-Proto *
+        respond @proto 403
+        @host header X-Forwarded-Host *
+        respond @host 403
+        handle /webhooks/whatsapp {
+            reverse_proxy unix/@SOCKET@ {
+                header_up -Forwarded
+                header_up -X-Forwarded-*
+                header_up X-Edge-Scheme https
+            }
         }
-    }
-    handle {
-        respond 404
+        handle {
+            respond 404
+        }
     }
 }
 """
