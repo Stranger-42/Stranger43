@@ -43,7 +43,7 @@ def check():
                                  "-v", "ON_ERROR_STOP=1"], input=query, text=True,
                                 capture_output=True, timeout=30)
         if reject:
-            assert result.returncode and "API drift" in result.stderr
+            assert result.returncode and "API drift" in result.stderr, ("unexpected grant outcome", query[:58], result.returncode)
         elif result.returncode:
             raise RuntimeError("Fixture SQL failed: " + result.stderr.splitlines()[0][:130])
         return result.stdout.strip()
@@ -206,7 +206,9 @@ def check():
     sql(admission)
     for drift in ("grant select on private.whatsapp_messages to lab_manager;",
                   "grant update on lab_bind.manager to lab_bridge;",
-                  "grant execute on function lab_review.review_text(uuid,boolean) to authenticated;"):
+                  "grant lab_bridge to postgres; set local role lab_bridge; "
+                  "grant execute on function lab_review.review_text(uuid,boolean) to authenticated; "
+                  "reset role; revoke lab_bridge from postgres;"):
         sql("begin;" + drift + admission + "rollback;", reject=True)
     sql("alter role authenticator set pgrst.db_schemas = 'aq_api,lab_review'; "
         "notify pgrst, 'reload config'; notify pgrst, 'reload schema';")
