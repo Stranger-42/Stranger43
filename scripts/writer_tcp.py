@@ -78,6 +78,9 @@ def exercise(bin_dir, inbox, writer, rpc, *, tls=False, after_tls=None):
             def read(sql):
                 return call("psql", *admin, password=admin_password, sql=sql)
 
+            if tls:
+                call("psql", *admin, password=admin_password,
+                     sql=f"create role aq_text_writer login noinherit password '{secret}';")
             run_isolated(data, secret, read, tls)
             if tls and after_tls:
                 after_tls(data, secret, read)

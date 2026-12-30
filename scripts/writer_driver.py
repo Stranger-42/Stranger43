@@ -19,6 +19,62 @@ def native_tls(data):
     hba.write_text("hostnossl all all 127.0.0.1/32 reject\n" + hba.read_text())
 
 
+def check_factory(data, password):
+    """Reuse only the ephemeral SCRAM server. Never resolve a remote name."""
+    import hashlib
+    import psycopg
+    import whatsapp_writer_tls as factory
+    from whatsapp_writer_config import reviewed_endpoint
+
+    ref = "a" * 20
+    ca = Path(data, "writer.localhost.crt").read_bytes()
+    wrong = Path(data, "untrusted.localhost.crt").read_bytes()
+
+    def loopback(**kwargs):
+        endpoint = reviewed_endpoint(**kwargs)
+        return endpoint | dict(hostaddr="127.0.0.1", host=hostname, port=57431)
+
+    def build(cert):
+        pins = {ref: hashlib.sha256(cert).hexdigest()}
+        with patch.object(factory, "_ROOTS", pins):
+            return factory.staging_factory(ref=ref, ca=cert, password=password)
+
+    def denied(connect):
+        try:
+            connect().close()
+        except factory.WriterUnavailable as exc:
+            assert exc.__context__ is None and password not in str(exc)
+        else:
+            raise AssertionError("Unexpected writer connection")
+
+    hostname = "writer.localhost"
+    with patch("whatsapp_writer_config.TEXT_STAGING_REFS", {ref}), \
+            patch.object(factory, "reviewed_endpoint", loopback):
+        connect = build(ca)
+        db = connect()
+        try:
+            with db.cursor() as cur:
+                cur.execute("select current_user")
+                assert cur.fetchone() == ("aq_text_writer",)
+            db.rollback()
+        finally:
+            db.close()
+        denied(build(wrong))
+        hostname = "wrong.localhost"
+        denied(build(ca))
+        hostname = "writer.localhost"
+        real = psycopg.connect
+
+        def unexpected_session(**options):
+            assert options["user"] == "aq_text_writer"
+            return real(**(options | {"user": "ci_wa_writer"}))
+
+        with patch.object(psycopg, "connect", unexpected_session):
+            denied(connect)
+        connect().close()
+    print("PASS: unregistered writer factory native TLS/SCRAM, wrong CA, host and role rejected")
+
+
 def check_driver(data, password, read, tls):
     import psycopg
     from whatsapp_writer_wsgi import writer_application
@@ -104,3 +160,5 @@ def check_driver(data, password, read, tls):
 def run_isolated(data, password, read, tls):
     with patch.dict(os.environ, {"HOME": data, "PATH": "/usr/bin:/bin", "LC_ALL": "C"}, clear=True):
         check_driver(data, password, read, tls)
+        if tls:
+            check_factory(data, password)
