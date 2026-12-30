@@ -97,7 +97,10 @@ def check():
                   "create function public.review() returns integer language sql as $$select 1$$;"
                   "grant execute on function public.review() to authenticated;"):
         sql("begin;" + drift + guard + "rollback;", reject=True)
-    sql("notify pgrst, 'reload schema';")
+    # Only this disposable stack. Configure after schema creation so the API
+    # health endpoint never has a missing default schema during CLI startup.
+    sql("alter role authenticator set pgrst.db_schemas = 'aq_api'; "
+        "notify pgrst, 'reload config'; notify pgrst, 'reload schema';")
     print("PASS NOLOGIN and ACL, future buyer and review grants rejected")
 
     def api(body, jwt=service, extra=None):
@@ -110,11 +113,13 @@ def check():
                   message_id="mock.1", timestamp=1798466400, kind="text", text="sample", media_id="")
     body = {"p_messages": [record]}
     for _ in range(30):
-        if api(body, other)[0] == 403:
+        if api(body, other, {"Content-Profile": "aq_api"})[0] == 403:
             break
         time.sleep(.25)
     else:
-        raise AssertionError("RPC unavailable or other identity not denied")
+        code, raw = api(body, other, {"Content-Profile": "aq_api"})
+        kind = json.loads(raw).get("code", "")
+        raise AssertionError(f"RPC rejection mismatch {code} {kind if re.fullmatch('[A-Z0-9]+', str(kind)) else 'other'}")
     assert count() == 0
     for schema in ("public", "graphql", "graphql_public", "auth", "storage", "realtime",
                    "private", "aq_gate", "aq_intake"):

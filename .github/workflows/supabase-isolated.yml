@@ -71,16 +71,6 @@ jobs:
           cd "$dir"
           supabase init
           python -c 'import os,re,pathlib; p=pathlib.Path("supabase/config.toml"); s=p.read_text(); s,n=re.subn(r"(?m)^project_id *=.*$", "project_id = \"aqaba-ci-" + os.environ["GITHUB_RUN_ID"] + "-" + os.environ["GITHUB_RUN_ATTEMPT"] + "\"", s); assert n==1; p.write_text(s)'
-          if [[ "${{ matrix.profile }}" == auth-intake ]]; then
-            python - <<'PY'
-          from pathlib import Path
-          import re, tomllib
-          p = Path('supabase/config.toml')
-          s, n = re.subn(r'(?m)^schemas *=.*$', 'schemas = ["aq_api"]', p.read_text())
-          assert n == 1 and tomllib.loads(s)['api']['schemas'] == ['aq_api']
-          p.write_text(s)
-          PY
-          fi
           test ! -e supabase/.temp/project-ref
           if docker inspect "supabase_db_$project" >/dev/null 2>&1; then echo "Refusing existing database container"; exit 1; fi
           # Local CLI-generated credentials only. Suppress startup output, which can contain keys.
