@@ -71,9 +71,12 @@ def check():
     sql(base.replace("@TARGET@", target).replace("@ACCOUNT@", "123456").replace("@PHONE@", "987654"))
     print("PASS pristine local base")
 
+    lab = folder / "ci_manager"
+    sql((lab / "hook.sql").read_text().replace("@TARGET@", target))
+
     def signup():
         credentials = {"email": uuid.uuid4().hex + "@example.com", "password": secrets.token_urlsafe(32)}
-        assert request("/auth/v1/signup", key, credentials)[0] in (200, 201)
+        assert request("/auth/v1/signup", key, credentials | {"data": {"role": "lab_manager"}})[0] in (200, 201)
         code, raw = request("/auth/v1/token?grant_type=password", key, credentials)
         assert code == 200
         token = json.loads(raw)["access_token"]
@@ -194,6 +197,69 @@ def check():
     conflict = payload(message(number=2), message(text={"body": "changed"}))
     assert post(app, conflict, on_status=observe) == (503, b"Retry later")
     assert seen == [(200, 1), (200, 1), (503, 1)]
+    # Isolated second phase. No message text, property fields, valuation or publication.
+    manager_id, before, credentials = signup()
+    assert claims(before)["role"] == "authenticated"
+    sql((lab / "manager.sql").read_text().replace("@TARGET@", target)
+        .replace("@MANAGER@", manager_id).replace("@ISSUER@", issuer))
+    admission = guard + (lab / "admit.sql").read_text()
+    sql(admission)
+    for drift in ("grant select on private.whatsapp_messages to lab_manager;",
+                  "grant update on lab_bind.manager to lab_bridge;",
+                  "grant execute on function lab_review.review_text(uuid,boolean) to authenticated;"):
+        sql("begin;" + drift + admission + "rollback;", reject=True)
+    sql("alter role authenticator set pgrst.db_schemas = 'aq_api,lab_review'; "
+        "notify pgrst, 'reload config'; notify pgrst, 'reload schema';")
+
+    def sign_in(expected):
+        status_code, result = request("/auth/v1/token?grant_type=password", key, credentials)
+        assert status_code == 200
+        jwt = json.loads(result)["access_token"]
+        assert claims(jwt)["role"] == expected and claims(jwt)["sub"] == manager_id
+        return jwt
+
+    manager = sign_in("lab_manager")
+
+    def review(jwt, params=None):
+        return request("/rest/v1/rpc/review_text", jwt, params or {},
+                       {"Content-Profile": "lab_review", "X-User-Id": manager_id,
+                        "X-Role": "lab_manager"})
+
+    for _ in range(30):
+        code, raw = review(manager)
+        if code == 200:
+            break
+        time.sleep(.25)
+    assert code == 200, code
+    row, = json.loads(raw)
+    assert set(row) == {"source_id", "state", "draft_id"} and row["state"] == "received"
+    params = {"p_source": row["source_id"], "p_consent": True}
+    assert api(body, manager)[0] in (401, 403, 404)
+    assert review(manager, {"p_source": row["source_id"]})[0] == 403
+    for denied in (service, before, other, key, forged):
+        assert review(denied, params)[0] in (401, 403, 404)
+    print("PASS GoTrue bound manager, metadata spoof denied, reciprocal isolation and ACL drift")
+
+    sql("""create function lab_bind.abort_commit() returns trigger language plpgsql as $
+        begin raise exception 'fixture rollback'; end$;
+        revoke all on function lab_bind.abort_commit() from public,anon,authenticated,service_role;
+        create constraint trigger abort_commit after insert on private.lab_pending
+        deferrable initially deferred for each row execute function lab_bind.abort_commit();""")
+    assert review(manager, params)[0] >= 400
+    assert sql("select count(*) from private.lab_pending") == "0"
+    sql("drop trigger abort_commit on private.lab_pending")
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(8) as pool:
+        results = list(pool.map(lambda _: review(manager, params), range(8)))
+    assert len(set(results)) == 1 and results[0][0] == 200
+    draft, = json.loads(results[0][1])
+    assert draft["state"] == "pending" and draft["draft_id"]
+    assert sql("select count(*) from private.lab_pending where status='pending'") == "1"
+    sql("delete from lab_bind.manager")
+    assert review(manager, params)[0] == 403 and review(manager)[0] == 403
+    assert review(sign_in("authenticated"))[0] in (403, 404)
+    sql(admission)
+    print("PASS commit rollback, eight calls one private pending link, stale and fresh access denied")
     sql("delete from aq_gate.allowed")
     assert api(body)[0] == 403 and count() == 1
     sql(guard)
