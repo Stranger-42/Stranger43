@@ -242,8 +242,8 @@ def check():
         assert review(denied, params)[0] in (401, 403, 404)
     print("PASS GoTrue bound manager, metadata spoof denied, reciprocal isolation and ACL drift")
 
-    sql("""create function lab_bind.abort_commit() returns trigger language plpgsql as $
-        begin raise exception 'fixture rollback'; end$;
+    sql("""create function lab_bind.abort_commit() returns trigger language plpgsql as $abort$
+        begin raise exception 'fixture rollback'; end$abort$;
         revoke all on function lab_bind.abort_commit() from public,anon,authenticated,service_role;
         create constraint trigger abort_commit after insert on private.lab_pending
         deferrable initially deferred for each row execute function lab_bind.abort_commit();""")
