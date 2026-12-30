@@ -18,7 +18,7 @@ alter table storage.objects enable row level security;
 """
 
 
-def exercise(bin_dir, inbox, writer, rpc, *, tls=False):
+def exercise(bin_dir, inbox, writer, rpc, *, tls=False, after_tls=None):
     from writer_driver import native_tls, run_isolated
     with tempfile.TemporaryDirectory(prefix="wa-") as root:
         data = root + "/data"
@@ -79,5 +79,7 @@ def exercise(bin_dir, inbox, writer, rpc, *, tls=False):
                 return call("psql", *admin, password=admin_password, sql=sql)
 
             run_isolated(data, secret, read, tls)
+            if tls and after_tls:
+                after_tls(data, secret, read)
         finally:
             call("pg_ctl", "-D", data, "-m", "immediate", "-w", "stop")

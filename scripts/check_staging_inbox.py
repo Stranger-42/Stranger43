@@ -138,4 +138,9 @@ with tempfile.TemporaryDirectory() as driver:
                     "--index-url", "https://pypi.org/simple", "--only-binary=:all:",
                     "--no-deps", "--target", driver, "--require-hashes", "-r", str(pin)], check=True)
     sys.path.insert(0, driver)
-    exercise(bins[-1].parent, package(), writer, allowed_rpc, tls=True)
+    def proxy_check(data, password, read):
+        from test_proxy_boundary import ProxyBoundary
+        with tempfile.TemporaryDirectory(dir="/tmp") as root:
+            ProxyBoundary().exercise(Path(root), (Path(data), password, read))
+
+    exercise(bins[-1].parent, package(), writer, allowed_rpc, tls=True, after_tls=proxy_check)
