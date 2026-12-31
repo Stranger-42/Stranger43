@@ -1,0 +1,183 @@
+name: aq-cf-test-v1
+on:
+  push:
+    branches: [aq-cf-test-v1]
+permissions: {}
+concurrency:
+  group: aq-cf-test-v1
+  cancel-in-progress: false
+jobs:
+  probe:
+    if: github.repository == 'Stranger-42/Stranger43' && github.ref == 'refs/heads/aq-cf-test-v1' && github.run_attempt == 1
+    environment: aq-cf-test-v1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Isolated synthetic probe
+        env:
+          PIN: ${{ vars.REVIEWED_SHA }}
+          TOKEN: ${{ secrets.CF_TEST_TOKEN }}
+        shell: bash
+        run: |
+          python3 -I - <<'PY'
+          import os,sys,ssl,json,base64,re,http.client,secrets,hmac,hashlib,signal
+          def check(ok):
+              if not ok: raise ValueError()
+          account='7c781740a9c2dcbb00be3fff045dcfd0'
+          wid=None
+          name='small-lab-fc98'
+          host=name+'.mint-reef-7c93f29a.workers.dev'
+          W='/workers/'+name
+          S='/scripts/'+name
+          blob='Ly8gT2ZmbGluZSByZXZpZXcgb25seS4gTm8gZmV0Y2ggZW50cnkgcG9pbnQsIGNyZWRlbnRpYWxzIG9yIGFwcHJvdmVkIHJvdXRlcy4KY29uc3QgZW5jPW5ldyBUZXh0RW5jb2RlcigpLCBkZWM9bmV3IFRleHREZWNvZGVyKCd1dGYtOCcse2ZhdGFsOnRydWV9KQpjb25zdCBzdHI9eD0+dHlwZW9mIHg9PT0nc3RyaW5nJyYmeC5sZW5ndGg+MApjb25zdCBkaWdpdHM9eD0+c3RyKHgpJiYvXlswLTldezEsMzJ9JC8udGVzdCh4KQpjb25zdCBpZD14PT5zdHIoeCkmJi9eW0EtWmEtejAtOV8uOj0rLV17MSw1MTJ9JC8udGVzdCh4KQpjb25zdCBzaW5nbGU9YT0+e2lmKCFBcnJheS5pc0FycmF5KGEpfHxhLmxlbmd0aCE9PTEpdGhyb3cgRXJyb3IoKTtyZXR1cm4gYVswXX0KY29uc3QgcmVwbHk9KHN0YXR1cyx0ZXh0PScnKT0+bmV3IFJlc3BvbnNlKHRleHQse3N0YXR1cyxoZWFkZXJzOnsKICdDYWNoZS1Db250cm9sJzonbm8tc3RvcmUnLCdDb250ZW50LVR5cGUnOid0ZXh0L3BsYWluOyBjaGFyc2V0PXV0Zi04JywnWC1Db250ZW50LVR5cGUtT3B0aW9ucyc6J25vc25pZmYnfX0pCmFzeW5jIGZ1bmN0aW9uIG1hYyhzZWNyZXQpewogcmV0dXJuIGNyeXB0by5zdWJ0bGUuaW1wb3J0S2V5KCdyYXcnLGVuYy5lbmNvZGUoc2VjcmV0KSx7bmFtZTonSE1BQycsaGFzaDonU0hBLTI1Nid9LGZhbHNlLFsnc2lnbicsJ3ZlcmlmeSddKQp9CmFzeW5jIGZ1bmN0aW9uIGJvdW5kZWQocixsaW1pdCl7CiBjb25zdCByZWFkZXI9ci5ib2R5LmdldFJlYWRlcigpLCBidWY9bmV3IFVpbnQ4QXJyYXkobGltaXQpCiBsZXQgbj0wCiB0cnl7Zm9yKDs7KXsKICBjb25zdCB7ZG9uZSx2YWx1ZX09YXdhaXQgcmVhZGVyLnJlYWQoKQogIGlmKGRvbmUpcmV0dXJuIGJ1Zi5zdWJhcnJheSgwLG4pCiAgaWYobit2YWx1ZS5sZW5ndGg+bGltaXQpdGhyb3cgRXJyb3IoKQogIGJ1Zi5zZXQodmFsdWUsbik7bis9dmFsdWUubGVuZ3RoCiB9fWZpbmFsbHl7cmVhZGVyLmNhbmNlbCgpLmNhdGNoKCgpPT57fSl9Cn0KZnVuY3Rpb24gaW5ncmVzcyhjLGFjY2VwdCl7CiBpZighZGlnaXRzKGMuYWNjb3VudCl8fCFkaWdpdHMoYy5waG9uZSl8fCFbYy5hcHAsYy52ZXJpZnldLmV2ZXJ5KHN0cikpdGhyb3cgRXJyb3IoJ2Rpc2FibGVkJykKIGM9T2JqZWN0LmZyZWV6ZSh7Li4uY30pCiByZXR1cm4gYXN5bmMgcj0+ewogbGV0IHJvdwogdHJ5ewogY29uc3QgdT1uZXcgVVJMKHIudXJsKSxoPXIuaGVhZGVycwogaWYodS5vcmlnaW4hPT0naHR0cHM6Ly8nK2MuaG9zdHx8dS51c2VybmFtZXx8dS5wYXNzd29yZHx8dS5oYXNofHwKIChoLmhhcygnaG9zdCcpJiZoLmdldCgnaG9zdCcpIT09Yy5ob3N0KXx8aC5oYXMoJ2ZvcndhcmRlZCcpfHxoLmhhcygneC1mb3J3YXJkZWQtaG9zdCcpKXJldHVybiByZXBseSg0MDMpCiBpZih1LnBhdGhuYW1lIT09Jy93ZWJob29rcy93aGF0c2FwcCcpcmV0dXJuIHJlcGx5KDQwNCkKIGlmKHIubWV0aG9kPT09J0dFVCcpewogY29uc3QgcD11LnNlYXJjaFBhcmFtcyx2PXAuZ2V0KCdodWIudmVyaWZ5X3Rva2VuJyksY2g9cC5nZXQoJ2h1Yi5jaGFsbGVuZ2UnKQogaWYodS5zZWFyY2gubGVuZ3RoPjQwOTd8fFsuLi5wXS5sZW5ndGghPT0zfHx1LnNlYXJjaC5zcGxpdCgnJicpLmxlbmd0aCE9PTN8fAogIVsnaHViLm1vZGUnLCdodWIudmVyaWZ5X3Rva2VuJywnaHViLmNoYWxsZW5nZSddLmV2ZXJ5KGs9PnAuaGFzKGspKSlyZXR1cm4gcmVwbHkoNDAwKQogaWYocC5nZXQoJ2h1Yi5tb2RlJykhPT0nc3Vic2NyaWJlJ3x8IS9eWzAtOV17MSwxMjh9JC8udGVzdChjaCkpcmV0dXJuIHJlcGx5KDQwMykKIGNvbnN0IGs9YXdhaXQgbWFjKGMuYXBwKSxzaWc9YXdhaXQgY3J5cHRvLnN1YnRsZS5zaWduKCdITUFDJyxrLGVuYy5lbmNvZGUoYy52ZXJpZnkpKQogcmV0dXJuIGF3YWl0IGNyeXB0by5zdWJ0bGUudmVyaWZ5KCdITUFDJyxrLHNpZyxlbmMuZW5jb2RlKHYpKT9yZXBseSgyMDAsY2gpOnJlcGx5KDQwMykKIH0KIGlmKHIubWV0aG9kIT09J1BPU1QnKXJldHVybiByZXBseSg0MDUpCiBpZih1LnNlYXJjaHx8aC5oYXMoJ2NvbnRlbnQtZW5jb2RpbmcnKXx8aC5nZXQoJ2NvbnRlbnQtdHlwZScpPy5zcGxpdCgnOycpWzBdLnRyaW0oKS50b0xvd2VyQ2FzZSgpIT09J2FwcGxpY2F0aW9uL2pzb24nKXJldHVybiByZXBseSg0MDMpCiBjb25zdCBsZW49aC5nZXQoJ2NvbnRlbnQtbGVuZ3RoJykKIGlmKGxlbj09PW51bGwpcmV0dXJuIHJlcGx5KDQxMSkKIGlmKCEvXlswLTldezEsMTB9JC8udGVzdChsZW4pKXJldHVybiByZXBseSg0MDApCiBpZigrbGVuPjMyNzY4KXJldHVybiByZXBseSg0MTMpCiBjb25zdCBzaWc9aC5nZXQoJ3gtaHViLXNpZ25hdHVyZS0yNTYnKXx8JycKIGlmKCEvXnNoYTI1Nj1bYS1mQS1GMC05XXs2NH0kLy50ZXN0KHNpZykpcmV0dXJuIHJlcGx5KDQwMykKIGNvbnN0IHJhdz1hd2FpdCBib3VuZGVkKHIsK2xlbikKIGlmKHJhdy5sZW5ndGghPT0rbGVuKXJldHVybiByZXBseSg0MDApCiBpZighYXdhaXQgY3J5cHRvLnN1YnRsZS52ZXJpZnkoJ0hNQUMnLGF3YWl0IG1hYyhjLmFwcCksVWludDhBcnJheS5mcm9tKHNpZy5zbGljZSg3KS5tYXRjaCgvLi4vZykseD0+cGFyc2VJbnQoeCwxNikpLHJhdykpcmV0dXJuIHJlcGx5KDQwMykKIGNvbnN0IHJvb3Q9SlNPTi5wYXJzZShkZWMuZGVjb2RlKHJhdykpCiBpZihyb290Lm9iamVjdCE9PSd3aGF0c2FwcF9idXNpbmVzc19hY2NvdW50JylyZXR1cm4gcmVwbHkoNDAwKQogY29uc3QgZT1zaW5nbGUocm9vdC5lbnRyeSksY2hhbmdlPXNpbmdsZShlLmNoYW5nZXMpLHY9Y2hhbmdlLnZhbHVlCiBpZihjaGFuZ2UuZmllbGQhPT0nbWVzc2FnZXMnKXJldHVybiByZXBseSg0MDApCiBpZihlLmlkIT09Yy5hY2NvdW50fHx2Lm1lc3NhZ2luZ19wcm9kdWN0IT09J3doYXRzYXBwJ3x8di5tZXRhZGF0YS5waG9uZV9udW1iZXJfaWQhPT1jLnBob25lKXJldHVybiByZXBseSg0MDMpCiBjb25zdCBtPXNpbmdsZSh2Lm1lc3NhZ2VzKSxzZW5kZXI9bS5mcm9tfHxtLmZyb21fdXNlcl9pZCx0PW0udGV4dD8uYm9keQogaWYodi5zdGF0dXNlcyE9PXVuZGVmaW5lZHx8bS50eXBlIT09J3RleHQnfHwhaWQobS5pZCl8fCFpZChzZW5kZXIpfHwhZGlnaXRzKG0udGltZXN0YW1wKXx8bS50aW1lc3RhbXAubGVuZ3RoPjEyfHwKICFzdHIodCl8fCF0LnRyaW0oKXx8Wy4uLnRdLmxlbmd0aD40MDk2fHwvW1wwXHVEODAwLVx1REZGRl0vdS50ZXN0KHQpKXJldHVybiByZXBseSg0MDApCiByb3c9e2FjY291bnRfaWQ6ZS5pZCxwaG9uZV9udW1iZXJfaWQ6Yy5waG9uZSxtZXNzYWdlX2lkOm0uaWQsc2VuZGVyX2lkOnNlbmRlcixraW5kOid0ZXh0Jyx0aW1lc3RhbXA6TnVtYmVyKG0udGltZXN0YW1wKSx0ZXh0OnQsbWVkaWFfaWQ6Jyd9CiB9Y2F0Y2h7cmV0dXJuIHJlcGx5KDQwMCl9CiB0cnl7cmV0dXJuIGF3YWl0IGFjY2VwdChyb3cpPT09MT9yZXBseSgyMDAsJ09LJyk6cmVwbHkoNTAzKX0KIGNhdGNoe3JldHVybiByZXBseSg1MDMpfQogfQp9Ci8vIFNvbGUgY2FuZGlkYXRlIGZvciBzeW50aGV0aWMgdHJpYWwuIE5vIG91dGJvdW5kIGZldGNoLCBBdXRoLCBEQiBvciBwZXJzaXN0ZW5jZS4KLy8gQSBzaWduZWQgZml4dHVyZSByZXR1cm5zIDIwNCwgbmV2ZXIgYSBkdXJhYmxlIGRlbGl2ZXJ5IGFja25vd2xlZGdlbWVudC4KZXhwb3J0IGRlZmF1bHQge2FzeW5jIGZldGNoKHJlcXVlc3QsZW52KXsKIHRyeXsKICBpZighL15bYS16MC05LV0rXC5bYS16MC05LV0rXC53b3JrZXJzXC5kZXYkLy50ZXN0KGVudi5QUk9CRV9IT1NUKXx8CiAgIE9iamVjdC5rZXlzKGVudikuc29ydCgpLmpvaW4oKSE9PSdQUk9CRV9IT1NULFBST0JFX1NJR04sUFJPQkVfVkVSSUZZJ3x8CiAgICFbZW52LlBST0JFX1NJR04sZW52LlBST0JFX1ZFUklGWV0uZXZlcnkoeD0+dHlwZW9mIHg9PT0nc3RyaW5nJyYmeC5sZW5ndGg+PTMyKXx8CiAgIGVudi5QUk9CRV9TSUdOPT09ZW52LlBST0JFX1ZFUklGWSl0aHJvdyBFcnJvcigpCiAgbGV0IG9rPWZhbHNlCiAgY29uc3QgcnVuPWluZ3Jlc3Moe2hvc3Q6ZW52LlBST0JFX0hPU1QsYWNjb3VudDonMTExJyxwaG9uZTonMjIyJyxhcHA6ZW52LlBST0JFX1NJR04sdmVyaWZ5OmVudi5QUk9CRV9WRVJJRll9LAogICByb3c9Pntvaz1yb3cuc2VuZGVyX2lkPT09J2ZpeHR1cmUtb25seScmJnJvdy5tZXNzYWdlX2lkPT09J3Byb2JlLjEnJiZyb3cudGV4dD09PSdzeW50aGV0aWMtb25seScmJnJvdy50aW1lc3RhbXA9PT0xNzY3MjI1NjAwO3JldHVybiAwfSkKICBjb25zdCByPWF3YWl0IHJ1bihyZXF1ZXN0KQogIGlmKHJlcXVlc3QubWV0aG9kIT09J1BPU1QnfHxyLnN0YXR1cyE9PTUwMylyZXR1cm4gcgogIHJldHVybiBuZXcgUmVzcG9uc2UobnVsbCx7c3RhdHVzOm9rPzIwNDo0MDMsaGVhZGVyczp7J0NhY2hlLUNvbnRyb2wnOiduby1zdG9yZSd9fSkKIH1jYXRjaHtyZXR1cm4gbmV3IFJlc3BvbnNlKG51bGwse3N0YXR1czo1MDMsaGVhZGVyczp7J0NhY2hlLUNvbnRyb2wnOiduby1zdG9yZSd9fSl9Cn19Cg=='
+          digest='89ba99f503039513aa992142e2e6afaea7d759938ab435cc88c4cd7163a177b0'
+          def request(domain,path,body,headers,method):
+              c=http.client.HTTPSConnection(domain,timeout=4,context=ssl.create_default_context())
+              try:
+                  c.request(method,path,body,headers)
+                  r=c.getresponse()
+                  data=r.read(262145)
+                  check(len(data)<=262144 and not 300<=r.status<400)
+                  return r.status,data
+              finally: c.close()
+          def api(path,obj=None,method='GET',missing=False):
+              status,b=request('api.cloudflare.com','/client/v4/accounts/'+account+'/workers'+path,
+                  None if obj is None else json.dumps(obj).encode(),
+                  {'Authorization':'Bearer '+os.environ['TOKEN'],'Content-Type':'application/json'},method)
+              if missing:
+                  check(method=='GET' and status==404)
+                  return
+              if method=='DELETE' and status==204:return
+              check(status in (200,201))
+              j=json.loads(b)
+              check(j['success'] is True and not j['errors'])
+              return j.get('result')
+          off={'enabled':False,'logs':{'enabled':False,'persist':False,'invocation_logs':False,'destinations':[]},
+               'issues':{'enabled':False},'traces':{'enabled':False,'persist':False,'destinations':[]}}
+          def verify(d,expected):
+              for k,v in expected.items():
+                  if isinstance(v,dict): verify(d[k],v)
+                  else: check(d[k] == v and type(d[k]) is type(v))
+          def state(opened=False,strict=True):
+              global wid,W
+              d=api(W)
+              if wid is None:
+                  check(re.fullmatch('[0-9a-f]{32}',d['id']))
+                  wid=d['id']
+                  W='/workers/'+wid
+              verify(d,{'id':wid,'name':name,'subdomain':{'url':'https://'+host,'enabled':opened,'previews_enabled':False},
+                  'tail_consumers':[],'logpush':False})
+              refs=d['references']
+              check(set('domains workers queues dispatch_namespace_outbounds durable_objects'.split())<=refs.keys() and all(v==[] for v in refs.values()))
+              o=d['observability']
+              verify(o,off if strict else {'enabled':False,'logs':{'enabled':False,'destinations':[]},'issues':{'enabled':False},'traces':{'enabled':False,'destinations':[]}})
+          def active():
+              a=api(S+'/deployments')['deployments'][0]['versions']
+              check(len(a)==1 and a[0]['percentage']==100)
+              return uuid(a[0]['version_id'])
+          def uuid(x):
+              check(re.fullmatch('[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}',x))
+              return x
+          def inspect(v,keys,probe=True):
+              d=api(W+'/versions/'+uuid(v)+'?include=modules')
+              check(d['id']==v and len(d['bindings'])==len(keys))
+              check({b['name']:b['type'] for b in d['bindings']}=={k:'secret_text' for k in keys})
+              if not probe:
+                  m,=d['modules']
+                  check(m['name']==d['main_module']=='worker.js')
+                  raw=base64.b64decode(m['content_base64'],validate=True).decode()
+                  clean=re.sub(r'/\*.*?\*/|//[^\n]*','',raw,flags=re.S)
+                  check(re.fullmatch(r"""\s*export\s+default\s*\{\s*async\s+fetch\s*\(\s*request\s*,\s*env\s*,\s*ctx\s*\)\s*\{\s*console\.info\(\{\s*message:\s*'Hello World Worker received a request!'\s*\}\);\s*return new Response\('Hello World!'\);\s*\},?\s*\};?\s*""",clean))
+              if probe:
+                  m,=d['modules']
+                  check(m['name']==d['main_module']=='worker.js' and m['content_type']=='application/javascript+module')
+                  check(hashlib.sha256(base64.b64decode(m['content_base64'],validate=True)).hexdigest()==digest)
+          def deploy(v):
+              api(S+'/deployments',{'strategy':'percentage','versions':[{'version_id':v,'percentage':100}]},'POST')
+              check(active()==v)
+          def route(on):
+              api(S+'/subdomain',{'enabled':on,'previews_enabled':False},'POST')
+          def test(keys):
+              def hit(query='',body=None,bad=False):
+                  h={'X-Probe':'fixture-header'}
+                  if body is not None:
+                      h['Content-Type']='application/json'
+                      h['X-Hub-Signature-256']='sha256='+hmac.digest(keys['PROBE_SIGN'].encode(),body+(b' ' if bad else b''),'sha256').hex()
+                  return request(host,'/webhooks/whatsapp'+query,body,h,'GET' if body is None else 'POST')
+              q='?hub.mode=subscribe&hub.challenge=421907&hub.verify_token='
+              check(hit(q+keys['PROBE_VERIFY'])==(200,b'421907'))
+              check(hit(q+keys['PROBE_VERIFY']+'&hub.challenge=7')[0]==400)
+              check(hit(q+'fixture-query')[0]==403)
+              msg={'from':'fixture-only','id':'probe.1','timestamp':'1767225600','type':'text','text':{'body':'synthetic-only'}}
+              value={'messaging_product':'whatsapp','metadata':{'phone_number_id':'222'},'messages':[msg]}
+              raw=json.dumps({'object':'whatsapp_business_account','entry':[{'id':'111','changes':[{'field':'messages','value':value}]}]}).encode()
+              check(hit(body=raw)[0]==204)
+              for src,dst in [(b'"111"',b'"333"'),(b'"222"',b'"444"'),(b'synthetic-only',b'canary-body')]:
+                  check(src in raw and hit(body=raw.replace(src,dst))[0]==403)
+              check(hit(body=raw,bad=True)[0]==403)
+              check(hit(body=b'x'*32769)[0]==413)
+          def timeout(*args): raise TimeoutError()
+          def main():
+              e=os.environ
+              check(e['TOKEN'] and e['PIN']==e['GITHUB_SHA'] and re.fullmatch('[0-9a-f]{40}',e['PIN']))
+              check(e['GITHUB_WORKFLOW_REF']=='Stranger-42/Stranger43/.github/workflows/aq-cf-test-v1.yml@refs/heads/aq-cf-test-v1' and e['GITHUB_WORKFLOW_SHA']==e['PIN'])
+              check(hashlib.sha256(base64.b64decode(blob)).hexdigest()==digest)
+              signal.signal(signal.SIGALRM,timeout)
+              signal.alarm(115)
+              state(strict=False)
+              old=active()
+              check(old.startswith('b63ee13e-'))
+              inspect(old,{},False)
+              keys=dict(PROBE_HOST=host,PROBE_SIGN=secrets.token_hex(32),PROBE_VERIFY=secrets.token_hex(32))
+              api(W,{'observability':off},'PATCH')
+              state()
+              check(active()==old)
+              opened=False
+              v=None
+              try:
+                  candidate=uuid(api(W+'/versions?deploy=false',{'main_module':'worker.js','compatibility_date':'2026-01-01',
+                      'modules':[{'name':'worker.js','content_type':'application/javascript+module','content_base64':blob}],
+                      'bindings':[{'name':k,'type':'secret_text','text':t} for k,t in keys.items()]},'POST')['id'])
+                  check(candidate!=old)
+                  v=candidate
+                  inspect(v,keys)
+                  state()
+                  check(active()==old)
+                  deploy(v)
+                  state()
+                  inspect(v,keys)
+                  opened=True
+                  route(True)
+                  state(True)
+                  check(active()==v)
+                  test(keys)
+              finally:
+                  signal.alarm(90)
+                  try:
+                      try:
+                          if opened: route(False)
+                      finally:
+                          try: state()
+                          finally:
+                              signal.alarm(35)
+                              if v and active()==v: deploy(old)
+                      state()
+                      check(active()==old)
+                      inspect(old,{},False)
+                      check(v is not None and v!=old)
+                      path=W+'/versions/'+v
+                      api(path,method='DELETE')
+                      api(path,missing=True)
+                      state()
+                      check(active()==old)
+                  except BaseException:
+                      print('CLEANUP UNCONFIRMED')
+                      raise
+                  finally: signal.alarm(0)
+                  print('CLOSED ACTIVE BINDINGS ZERO TEST VERSION REMOVED')
+          try: main()
+          except BaseException:
+              print('FAIL')
+              sys.exit(1)
+          print('PASS')
+          PY
