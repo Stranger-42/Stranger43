@@ -1,0 +1,37 @@
+name: aq-cf-read-v1
+on:
+  push:
+    branches: [aq-cf-read-v1]
+permissions: {}
+jobs:
+  read:
+    if: github.repository == 'Stranger-42/Stranger43' && github.ref == 'refs/heads/aq-cf-read-v1' && github.run_attempt == 1
+    environment: aq-cf-read-v1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Single metadata GET
+        shell: bash
+        env:
+          PIN: ${{ vars.REVIEWED_SHA }}
+          CF_TEST_TOKEN: ${{ secrets.CF_TEST_TOKEN }}
+        run: |
+          python3 -I - <<'PY'
+          import os,base64,hashlib,re,sys
+          try:
+              e=os.environ
+              pin=e['PIN']
+              if not (re.fullmatch('[a-f0-9]{40}',pin) and pin==e['GITHUB_SHA']==e['GITHUB_WORKFLOW_SHA']
+                      and e['GITHUB_WORKFLOW_REF']=='Stranger-42/Stranger43/.github/workflows/aq-cf-read-v1.yml@refs/heads/aq-cf-read-v1'
+                      and e['CF_TEST_TOKEN']): raise ValueError
+              src=base64.b64decode('IiIiT2ZmbGluZSBieSBkZWZhdWx0LiBPbmx5IGNhbGwgZmlyc3RfZ2V0IGZyb20gYSBzZXBhcmF0ZWx5IGFwcHJvdmVkIHJ1bm5lci4iIiIKaW1wb3J0IGh0dHAuY2xpZW50LGpzb24scmUsc3NsCk5BTUU9J3NtYWxsLWxhYi1mYzk4JwpVUkw9J2h0dHBzOi8vJytOQU1FKycubWludC1yZWVmLTdjOTNmMjlhLndvcmtlcnMuZGV2JwpQQVRIPScvY2xpZW50L3Y0L2FjY291bnRzLzdjNzgxNzQwYTljMmRjYmIwMGJlM2ZmZjA0NWRjZmQwL3dvcmtlcnMvd29ya2Vycy8nK05BTUUKcmVmcz0nZG9tYWlucyB3b3JrZXJzIHF1ZXVlcyBkaXNwYXRjaF9uYW1lc3BhY2Vfb3V0Ym91bmRzIGR1cmFibGVfb2JqZWN0cycuc3BsaXQoKQpzY2hlbWE9ZGljdChzdWNjZXNzPVRydWUsZXJyb3JzPVtdLHJlc3VsdD1kaWN0KGlkPSdhJyozMixuYW1lPU5BTUUsCiBzdWJkb21haW49ZGljdCh1cmw9VVJMLGVuYWJsZWQ9RmFsc2UscHJldmlld3NfZW5hYmxlZD1GYWxzZSksCiB0YWlsX2NvbnN1bWVycz1bXSxsb2dwdXNoPUZhbHNlLHJlZmVyZW5jZXM9e2s6W10gZm9yIGsgaW4gcmVmc30sCiBvYnNlcnZhYmlsaXR5PWRpY3QoZW5hYmxlZD1GYWxzZSxpc3N1ZXM9ZGljdChlbmFibGVkPUZhbHNlKSwKIGxvZ3M9ZGljdChlbmFibGVkPUZhbHNlLGRlc3RpbmF0aW9ucz1bXSksdHJhY2VzPWRpY3QoZW5hYmxlZD1GYWxzZSxkZXN0aW5hdGlvbnM9W10pKSkpCmRlZiBkaWFnbm9zZShzdGF0dXMsYm9keSk6CiAgICBpZiBzdGF0dXMhPTIwMDpyZXR1cm4gWydIVFRQXycrc3RyKHN0YXR1cyldIGlmIHR5cGUoc3RhdHVzKT09aW50IGFuZCAxMDA8PXN0YXR1czw9NTk5IGVsc2UgWydIVFRQX0lOVkFMSUQnXQogICAgaWYgbGVuKGJvZHkpPjI2MjE0NDpyZXR1cm4gWydTSVpFX0xJTUlUJ10KICAgIHRyeTpkYXRhPWpzb24ubG9hZHMoYm9keSkKICAgIGV4Y2VwdCBFeGNlcHRpb246cmV0dXJuIFsnSlNPTl9JTlZBTElEJ10KICAgIGNvZGVzPVtdCiAgICBkZWYgd2FsayhwYXRoLHgseSk6CiAgICAgICAgaWYgdHlwZSh4KSE9dHlwZSh5KToKICAgICAgICAgICAgY29kZXMuYXBwZW5kKHBhdGgrJzpUWVBFXycrdHlwZSh4KS5fX25hbWVfXykKICAgICAgICBlbGlmIGlzaW5zdGFuY2UoeSxkaWN0KToKICAgICAgICAgICAgZm9yIGssdiBpbiB5Lml0ZW1zKCk6CiAgICAgICAgICAgICAgICBwPXBhdGgrJy4nK2sKICAgICAgICAgICAgICAgIGlmIGsgbm90IGluIHg6Y29kZXMuYXBwZW5kKHArJzpBQlNFTlQnKQogICAgICAgICAgICAgICAgZWxzZTp3YWxrKHAseFtrXSx2KQogICAgICAgICAgICBpZiBwYXRoPT0nUk9PVC5yZXN1bHQucmVmZXJlbmNlcycgYW5kIGFueSh2IT1bXSBmb3Igayx2IGluIHguaXRlbXMoKSBpZiBrIG5vdCBpbiB5KToKICAgICAgICAgICAgICAgIGNvZGVzLmFwcGVuZCgnUkVGX0VYVFJBX05PVF9FTVBUWScpCiAgICAgICAgZWxpZiBwYXRoPT0nUk9PVC5yZXN1bHQuaWQnOgogICAgICAgICAgICBpZiBub3QgcmUuZnVsbG1hdGNoKCdbMC05YS1mXXszMn0nLHgpOmNvZGVzLmFwcGVuZCgnSURfRk9STUFUJykKICAgICAgICBlbGlmIHghPXk6CiAgICAgICAgICAgIGNvZGVzLmFwcGVuZChwYXRoKygnOlRSQUlMSU5HX1NMQVNIJyBpZiB5PT1VUkwgYW5kIHg9PVVSTCsnLycgZWxzZSAnOk1JU01BVENIJykpCiAgICB3YWxrKCdST09UJyxkYXRhLHNjaGVtYSkKICAgIHJldHVybiBbJ0hUVFBfMjAwJ10rKGNvZGVzIG9yIFsnRklSU1RfU0NIRU1BX09LJ10pCmRlZiBmaXJzdF9nZXQodG9rZW4pOgogICAgc3RhZ2U9J0NPTk5FQ1QnCiAgICB0cnk6CiAgICAgICAgYz1odHRwLmNsaWVudC5IVFRQU0Nvbm5lY3Rpb24oJ2FwaS5jbG91ZGZsYXJlLmNvbScsdGltZW91dD00LGNvbnRleHQ9c3NsLmNyZWF0ZV9kZWZhdWx0X2NvbnRleHQoKSkKICAgICAgICB0cnk6CiAgICAgICAgICAgIGMucmVxdWVzdCgnR0VUJyxQQVRILGhlYWRlcnM9eydBdXRob3JpemF0aW9uJzonQmVhcmVyICcrdG9rZW59KQogICAgICAgICAgICBzdGFnZT0nUkVTUE9OU0UnCiAgICAgICAgICAgIHI9Yy5nZXRyZXNwb25zZSgpCiAgICAgICAgICAgIHN0YWdlPSdSRUFEJwogICAgICAgICAgICBiPXIucmVhZCgyNjIxNDUpCiAgICAgICAgICAgIHN0YWdlPSdTQ0hFTUEnCiAgICAgICAgICAgIHJldHVybiBkaWFnbm9zZShyLnN0YXR1cyxiKQogICAgICAgIGZpbmFsbHk6Yy5jbG9zZSgpCiAgICBleGNlcHQgRXhjZXB0aW9uOnJldHVybiBbc3RhZ2UrJ19GQUlMRUQnXQppZiBfX25hbWVfXz09J19fbWFpbl9fJzoKICAgIGltcG9ydCBjb3B5CiAgICBmb3IgcGF0aCx2YWx1ZSxleHBlY3RlZCBpbiBbCiAgICAgICgnaWQnLCdiYWQnLCdJRF9GT1JNQVQnKSwoJ2xvZ3B1c2gnLE5vbmUsJ1RZUEVfTm9uZVR5cGUnKSwKICAgICAgKCd0YWlsX2NvbnN1bWVycycse30sJ1RZUEVfZGljdCcpLCgncmVmZXJlbmNlcy5kb21haW5zJyxbJ1BSSVZBVEUnXSwnTUlTTUFUQ0gnKSwKICAgICAgKCdyZWZlcmVuY2VzLlBSSVZBVEUnLFsxXSwnUkVGX0VYVFJBX05PVF9FTVBUWScpLAogICAgICAoJ3N1YmRvbWFpbi51cmwnLFVSTCsnLycsJ1RSQUlMSU5HX1NMQVNIJyksCiAgICAgICgnc3ViZG9tYWluLmVuYWJsZWQnLFRydWUsJ01JU01BVENIJyksKCdvYnNlcnZhYmlsaXR5LmxvZ3MuZGVzdGluYXRpb25zJyxOb25lLCdUWVBFX05vbmVUeXBlJyksCiAgICAgICgnb2JzZXJ2YWJpbGl0eS50cmFjZXMuZW5hYmxlZCcsJ1BSSVZBVEUnLCdUWVBFX3N0cicpXToKICAgICAgICBkPWNvcHkuZGVlcGNvcHkoc2NoZW1hKQogICAgICAgIG9iaj1kWydyZXN1bHQnXQogICAgICAgICpwYXJ0cyxrPXBhdGguc3BsaXQoJy4nKQogICAgICAgIGZvciBwIGluIHBhcnRzOm9iaj1vYmpbcF0KICAgICAgICBvYmpba109dmFsdWUKICAgICAgICBvdXQ9ZGlhZ25vc2UoMjAwLGpzb24uZHVtcHMoZCkpCiAgICAgICAgYXNzZXJ0IG91dFstMV0uZW5kc3dpdGgoZXhwZWN0ZWQpIGFuZCAnUFJJVkFURScgbm90IGluIHN0cihvdXQpCiAgICAgICAgZGVsIG9ialtrXQogICAgICAgIGlmIGshPSdQUklWQVRFJzphc3NlcnQgZGlhZ25vc2UoMjAwLGpzb24uZHVtcHMoZCkpWy0xXS5lbmRzd2l0aCgnQUJTRU5UJykKICAgIGFzc2VydCBkaWFnbm9zZSgyMDAsanNvbi5kdW1wcyhzY2hlbWEpKVstMV09PSdGSVJTVF9TQ0hFTUFfT0snCiAgICBhc3NlcnQgZGlhZ25vc2UoNDAzLGInUFJJVkFURScpPT1bJ0hUVFBfNDAzJ10KICAgIGFzc2VydCBkaWFnbm9zZSgyMDAsYidQUklWQVRFJyk9PVsnSlNPTl9JTlZBTElEJ10KICAgIGFzc2VydCBkaWFnbm9zZSgyMDAsYid4JyoyNjIxNDUpPT1bJ1NJWkVfTElNSVQnXQogICAgcHJpbnQoJ1BBU1MgMjEgb2ZmbGluZSBjaGVja3MnKQo=',validate=True)
+              if hashlib.sha256(src).hexdigest()!='92282c9ba7b0f5608a7f1c412efb9d692e5be2368a9a390b089e4beb4daa5656': raise ValueError
+              ns={'__name__':'diagnostic'}
+              exec(src,ns)
+              codes=ns['first_get'](e['CF_TEST_TOKEN'])
+              if not all(re.fullmatch('[A-Za-z0-9_.:]{1,96}',s) for s in codes): raise ValueError
+              print(*codes,sep=chr(10))
+          except Exception:
+              sys.exit(1)
+          sys.exit(int(codes!=['HTTP_200','FIRST_SCHEMA_OK']))
+          PY
