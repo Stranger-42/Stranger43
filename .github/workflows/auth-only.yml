@@ -1,0 +1,71 @@
+name: Staging Auth only
+on:
+  push:
+    branches: [aq-auth-only-v1]
+permissions: {}
+jobs:
+  verify:
+    if: github.repository == 'Stranger-42/Stranger43' && github.ref == 'refs/heads/aq-auth-only-v1' && github.event_name == 'push' && github.run_attempt == 1 && !github.event.deleted
+    environment: aq-auth-only-v1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Auth only
+        shell: bash
+        env:
+          PIN: ${{ vars.REVIEWED_SHA }}
+          SUBJECT: ${{ secrets.TEST_UID }}
+          EMAIL: ${{ secrets.TEST_EMAIL }}
+          KEY: ${{ secrets.TEST_PUBLISHABLE }}
+          PW: ${{ secrets.TEST_INTAKE_PASSWORD }}
+        run: |
+          python3 -IS - <<'PY'
+          import base64, http.client, json, os, signal, ssl, time, uuid
+          def require(ok):
+              if not ok:
+                  raise ValueError()
+          def probe():
+              e = os.environ
+              require(e["PIN"] == e["GITHUB_SHA"] == e["GITHUB_WORKFLOW_SHA"])
+              require(e["GITHUB_WORKFLOW_REF"] == "Stranger-42/Stranger43/.github/workflows/auth-only.yml@refs/heads/aq-auth-only-v1")
+              host = "opytsekzeieonhthxvsu.supabase.co"
+              uid = str(uuid.UUID(e["SUBJECT"]))
+              require(e["KEY"].startswith("sb_publishable_") and e["PW"] and e["EMAIL"])
+              ctx = ssl.create_default_context()
+              def call(path, body=None, access=None):
+                  conn = http.client.HTTPSConnection(host, timeout=6, context=ctx)
+                  try:
+                      headers = {"apikey": e["KEY"], "Content-Type": "application/json"}
+                      if access:
+                          headers["Authorization"] = "Bearer " + access
+                      conn.request("GET" if access else "POST", "/auth/v1/" + path,
+                                   None if access else json.dumps(body), headers)
+                      resp = conn.getresponse()
+                      require(resp.status == 200 and resp.headers.get_content_type() == "application/json")
+                      raw = resp.read(65537)
+                      require(len(raw) <= 65536)
+                      return json.loads(raw)
+                  finally:
+                      conn.close()
+              def verify(session):
+                  token = session["access_token"]
+                  user = call("user", access=token)
+                  require(user["id"] == uid and user["is_anonymous"] is False and user["role"] == "authenticated")
+                  _, part, sig = token.split(".")
+                  claims = json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)))
+                  require(sig and claims["iss"] == "https://" + host + "/auth/v1"
+                          and claims["aud"] == claims["role"] == "authenticated"
+                          and claims["sub"] == uid and claims["is_anonymous"] is False
+                          and type(claims["exp"]) is int and claims["exp"] > time.time())
+              session = call("token?grant_type=password", {"email": e["EMAIL"], "password": e["PW"]})
+              verify(session)
+              verify(call("token?grant_type=refresh_token", {"refresh_token": session["refresh_token"]}))
+          try:
+              signal.signal(signal.SIGALRM, lambda *_: os._exit(1))
+              signal.alarm(40)
+              probe()
+          except BaseException:
+              print("FAIL")
+              raise SystemExit(1)
+          print("PASS")
+          PY
