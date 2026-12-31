@@ -1,0 +1,106 @@
+name: Staging RPC one
+on:
+  push:
+    branches: [aq-rpc-one-v1]
+permissions: {}
+jobs:
+  verify:
+    if: github.repository == 'Stranger-42/Stranger43' && github.ref == 'refs/heads/aq-rpc-one-v1' && github.event_name == 'push' && github.run_attempt == 1 && !github.event.deleted
+    environment: aq-rpc-one-v1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: RPC one
+        shell: bash
+        env:
+          ACCOUNT: ${{ secrets.TEST_WABA }}
+          PHONE: ${{ secrets.TEST_PHONE_ID }}
+          PIN: ${{ vars.REVIEWED_SHA }}
+          SUBJECT: ${{ secrets.TEST_UID }}
+          EMAIL: ${{ secrets.TEST_EMAIL }}
+          KEY: ${{ secrets.TEST_PUBLISHABLE }}
+          PW: ${{ secrets.TEST_INTAKE_PASSWORD }}
+        run: |
+          python3 -IS - <<'PY'
+          import base64, http.client, json, os, signal, ssl, time, uuid
+          def require(ok):
+              if not ok:
+                  raise ValueError()
+          def probe():
+              e = os.environ
+              require(e["PIN"] == e["GITHUB_SHA"] == e["GITHUB_WORKFLOW_SHA"])
+              require(e["GITHUB_WORKFLOW_REF"] == "Stranger-42/Stranger43/.github/workflows/rpc-one.yml@refs/heads/aq-rpc-one-v1")
+              host = "opytsekzeieonhthxvsu.supabase.co"
+              uid = str(uuid.UUID(e["SUBJECT"]))
+              require(e["KEY"].startswith("sb_publishable_") and e["PW"] and e["EMAIL"])
+              ctx = ssl.create_default_context()
+              def call(path, body=None, access=None, profile=None, deny=None):
+                  conn = http.client.HTTPSConnection(host, timeout=6, context=ctx)
+                  try:
+                      headers = {"apikey": e["KEY"], "Content-Type":"application/json"}
+                      if access:
+                          headers["Authorization"] = "Bearer " + access
+                      if profile:
+                          headers.update({"Accept-Profile":profile, "Content-Profile":profile})
+                      conn.request("GET" if body is None else "POST", ("/rest/v1/" if profile else "/auth/v1/")+path,
+                                   None if body is None else json.dumps(body), headers)
+                      resp = conn.getresponse()
+                      if path == "logout?scope=local":
+                          require(resp.status in (200,204))
+                          return
+                      require(resp.headers.get_content_type()=="application/json")
+                      raw = resp.read(65537)
+                      require(len(raw)<=65536)
+                      result = json.loads(raw)
+                      if deny:
+                          require((resp.status,result["code"]) in deny)
+                          return
+                      require(resp.status==200)
+                      return result
+                  finally:
+                      conn.close()
+              def verify(session):
+                  token = session["access_token"]
+                  user = call("user", access=token)
+                  require(user["id"] == uid and user["is_anonymous"] is False and user["role"] == "authenticated")
+                  _, part, sig = token.split(".")
+                  claims = json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)))
+                  require(sig and claims["iss"] == "https://" + host + "/auth/v1"
+                          and claims["aud"] == claims["role"] == "authenticated"
+                          and claims["sub"] == uid and claims["is_anonymous"] is False
+                          and type(claims["exp"]) is int and claims["exp"] > time.time())
+              session = call("token?grant_type=password", {"email": e["EMAIL"], "password": e["PW"]})
+              token = session["access_token"]
+              try:
+                  verify(session)
+                  session = call("token?grant_type=refresh_token", {"refresh_token":session["refresh_token"]})
+                  token = session["access_token"]
+                  verify(session)
+                  import re
+                  require(all(re.fullmatch("[1-9][0-9]{0,127}", e[k]) for k in ("ACCOUNT","PHONE")))
+                  msg = dict(account_id=e["ACCOUNT"], phone_number_id=e["PHONE"], message_id="aq.synthetic.rpc.one.v1",
+                             sender_id="fixture-only", kind="text", timestamp=1767225600, text="اختبار داخلي فقط", media_id="")
+                  def rpc(row, access=token, profile="aq_api", deny=None):
+                      return call("rpc/accept_text", {"p_messages":[row]}, access, profile, deny)
+                  hidden = {(406,"PGRST106")}
+                  for who in (None,token):
+                      call("whatsapp_messages?select=wa_message_id&limit=0", access=who, profile="private", deny=hidden)
+                  rpc(msg, profile="public", deny=hidden)
+                  rpc(msg, access=None, deny={(401,"42501"),(403,"42501")})
+                  for key in ("account_id","phone_number_id"):
+                      rpc(dict(msg, **{key:"0"}), deny={(400,"22023")})
+                  for _ in range(2):
+                      ack = rpc(msg)
+                      require(type(ack) is int and ack == 1)
+              finally:
+                  call("logout?scope=local", {}, token)
+          try:
+              signal.signal(signal.SIGALRM, lambda *_: os._exit(1))
+              signal.alarm(40)
+              probe()
+          except BaseException:
+              print("FAIL")
+              raise SystemExit(1)
+          print("PASS")
+          PY
+
