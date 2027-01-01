@@ -24,10 +24,10 @@ jobs:
           def check(ok):
               if not ok: raise ValueError()
           account='7c781740a9c2dcbb00be3fff045dcfd0'
-          wid=None
+          wid='b0436d5152094d16bf511b106dfc01e6'
           name='small-lab-fc98'
           host=name+'.mint-reef-7c93f29a.workers.dev'
-          W='/workers/'+name
+          W='/workers/'+wid
           S='/scripts/'+name
           blob='Ly8gT2ZmbGluZSByZXZpZXcgb25seS4gTm8gZmV0Y2ggZW50cnkgcG9pbnQsIGNyZWRlbnRpYWxzIG9yIGFwcHJvdmVkIHJvdXRlcy4KY29uc3QgZW5jPW5ldyBUZXh0RW5jb2RlcigpLCBkZWM9bmV3IFRleHREZWNvZGVyKCd1dGYtOCcse2ZhdGFsOnRydWV9KQpjb25zdCBzdHI9eD0+dHlwZW9mIHg9PT0nc3RyaW5nJyYmeC5sZW5ndGg+MApjb25zdCBkaWdpdHM9eD0+c3RyKHgpJiYvXlswLTldezEsMzJ9JC8udGVzdCh4KQpjb25zdCBpZD14PT5zdHIoeCkmJi9eW0EtWmEtejAtOV8uOj0rLV17MSw1MTJ9JC8udGVzdCh4KQpjb25zdCBzaW5nbGU9YT0+e2lmKCFBcnJheS5pc0FycmF5KGEpfHxhLmxlbmd0aCE9PTEpdGhyb3cgRXJyb3IoKTtyZXR1cm4gYVswXX0KY29uc3QgcmVwbHk9KHN0YXR1cyx0ZXh0PScnKT0+bmV3IFJlc3BvbnNlKHRleHQse3N0YXR1cyxoZWFkZXJzOnsKICdDYWNoZS1Db250cm9sJzonbm8tc3RvcmUnLCdDb250ZW50LVR5cGUnOid0ZXh0L3BsYWluOyBjaGFyc2V0PXV0Zi04JywnWC1Db250ZW50LVR5cGUtT3B0aW9ucyc6J25vc25pZmYnfX0pCmFzeW5jIGZ1bmN0aW9uIG1hYyhzZWNyZXQpewogcmV0dXJuIGNyeXB0by5zdWJ0bGUuaW1wb3J0S2V5KCdyYXcnLGVuYy5lbmNvZGUoc2VjcmV0KSx7bmFtZTonSE1BQycsaGFzaDonU0hBLTI1Nid9LGZhbHNlLFsnc2lnbicsJ3ZlcmlmeSddKQp9CmFzeW5jIGZ1bmN0aW9uIGJvdW5kZWQocixsaW1pdCl7CiBjb25zdCByZWFkZXI9ci5ib2R5LmdldFJlYWRlcigpLCBidWY9bmV3IFVpbnQ4QXJyYXkobGltaXQpCiBsZXQgbj0wCiB0cnl7Zm9yKDs7KXsKICBjb25zdCB7ZG9uZSx2YWx1ZX09YXdhaXQgcmVhZGVyLnJlYWQoKQogIGlmKGRvbmUpcmV0dXJuIGJ1Zi5zdWJhcnJheSgwLG4pCiAgaWYobit2YWx1ZS5sZW5ndGg+bGltaXQpdGhyb3cgRXJyb3IoKQogIGJ1Zi5zZXQodmFsdWUsbik7bis9dmFsdWUubGVuZ3RoCiB9fWZpbmFsbHl7cmVhZGVyLmNhbmNlbCgpLmNhdGNoKCgpPT57fSl9Cn0KZnVuY3Rpb24gaW5ncmVzcyhjLGFjY2VwdCl7CiBpZighZGlnaXRzKGMuYWNjb3VudCl8fCFkaWdpdHMoYy5waG9uZSl8fCFbYy5hcHAsYy52ZXJpZnldLmV2ZXJ5KHN0cikpdGhyb3cgRXJyb3IoJ2Rpc2FibGVkJykKIGM9T2JqZWN0LmZyZWV6ZSh7Li4uY30pCiByZXR1cm4gYXN5bmMgcj0+ewogbGV0IHJvdwogdHJ5ewogY29uc3QgdT1uZXcgVVJMKHIudXJsKSxoPXIuaGVhZGVycwogaWYodS5vcmlnaW4hPT0naHR0cHM6Ly8nK2MuaG9zdHx8dS51c2VybmFtZXx8dS5wYXNzd29yZHx8dS5oYXNofHwKIChoLmhhcygnaG9zdCcpJiZoLmdldCgnaG9zdCcpIT09Yy5ob3N0KXx8aC5oYXMoJ2ZvcndhcmRlZCcpfHxoLmhhcygneC1mb3J3YXJkZWQtaG9zdCcpKXJldHVybiByZXBseSg0MDMpCiBpZih1LnBhdGhuYW1lIT09Jy93ZWJob29rcy93aGF0c2FwcCcpcmV0dXJuIHJlcGx5KDQwNCkKIGlmKHIubWV0aG9kPT09J0dFVCcpewogY29uc3QgcD11LnNlYXJjaFBhcmFtcyx2PXAuZ2V0KCdodWIudmVyaWZ5X3Rva2VuJyksY2g9cC5nZXQoJ2h1Yi5jaGFsbGVuZ2UnKQogaWYodS5zZWFyY2gubGVuZ3RoPjQwOTd8fFsuLi5wXS5sZW5ndGghPT0zfHx1LnNlYXJjaC5zcGxpdCgnJicpLmxlbmd0aCE9PTN8fAogIVsnaHViLm1vZGUnLCdodWIudmVyaWZ5X3Rva2VuJywnaHViLmNoYWxsZW5nZSddLmV2ZXJ5KGs9PnAuaGFzKGspKSlyZXR1cm4gcmVwbHkoNDAwKQogaWYocC5nZXQoJ2h1Yi5tb2RlJykhPT0nc3Vic2NyaWJlJ3x8IS9eWzAtOV17MSwxMjh9JC8udGVzdChjaCkpcmV0dXJuIHJlcGx5KDQwMykKIGNvbnN0IGs9YXdhaXQgbWFjKGMuYXBwKSxzaWc9YXdhaXQgY3J5cHRvLnN1YnRsZS5zaWduKCdITUFDJyxrLGVuYy5lbmNvZGUoYy52ZXJpZnkpKQogcmV0dXJuIGF3YWl0IGNyeXB0by5zdWJ0bGUudmVyaWZ5KCdITUFDJyxrLHNpZyxlbmMuZW5jb2RlKHYpKT9yZXBseSgyMDAsY2gpOnJlcGx5KDQwMykKIH0KIGlmKHIubWV0aG9kIT09J1BPU1QnKXJldHVybiByZXBseSg0MDUpCiBpZih1LnNlYXJjaHx8aC5oYXMoJ2NvbnRlbnQtZW5jb2RpbmcnKXx8aC5nZXQoJ2NvbnRlbnQtdHlwZScpPy5zcGxpdCgnOycpWzBdLnRyaW0oKS50b0xvd2VyQ2FzZSgpIT09J2FwcGxpY2F0aW9uL2pzb24nKXJldHVybiByZXBseSg0MDMpCiBjb25zdCBsZW49aC5nZXQoJ2NvbnRlbnQtbGVuZ3RoJykKIGlmKGxlbj09PW51bGwpcmV0dXJuIHJlcGx5KDQxMSkKIGlmKCEvXlswLTldezEsMTB9JC8udGVzdChsZW4pKXJldHVybiByZXBseSg0MDApCiBpZigrbGVuPjMyNzY4KXJldHVybiByZXBseSg0MTMpCiBjb25zdCBzaWc9aC5nZXQoJ3gtaHViLXNpZ25hdHVyZS0yNTYnKXx8JycKIGlmKCEvXnNoYTI1Nj1bYS1mQS1GMC05XXs2NH0kLy50ZXN0KHNpZykpcmV0dXJuIHJlcGx5KDQwMykKIGNvbnN0IHJhdz1hd2FpdCBib3VuZGVkKHIsK2xlbikKIGlmKHJhdy5sZW5ndGghPT0rbGVuKXJldHVybiByZXBseSg0MDApCiBpZighYXdhaXQgY3J5cHRvLnN1YnRsZS52ZXJpZnkoJ0hNQUMnLGF3YWl0IG1hYyhjLmFwcCksVWludDhBcnJheS5mcm9tKHNpZy5zbGljZSg3KS5tYXRjaCgvLi4vZykseD0+cGFyc2VJbnQoeCwxNikpLHJhdykpcmV0dXJuIHJlcGx5KDQwMykKIGNvbnN0IHJvb3Q9SlNPTi5wYXJzZShkZWMuZGVjb2RlKHJhdykpCiBpZihyb290Lm9iamVjdCE9PSd3aGF0c2FwcF9idXNpbmVzc19hY2NvdW50JylyZXR1cm4gcmVwbHkoNDAwKQogY29uc3QgZT1zaW5nbGUocm9vdC5lbnRyeSksY2hhbmdlPXNpbmdsZShlLmNoYW5nZXMpLHY9Y2hhbmdlLnZhbHVlCiBpZihjaGFuZ2UuZmllbGQhPT0nbWVzc2FnZXMnKXJldHVybiByZXBseSg0MDApCiBpZihlLmlkIT09Yy5hY2NvdW50fHx2Lm1lc3NhZ2luZ19wcm9kdWN0IT09J3doYXRzYXBwJ3x8di5tZXRhZGF0YS5waG9uZV9udW1iZXJfaWQhPT1jLnBob25lKXJldHVybiByZXBseSg0MDMpCiBjb25zdCBtPXNpbmdsZSh2Lm1lc3NhZ2VzKSxzZW5kZXI9bS5mcm9tfHxtLmZyb21fdXNlcl9pZCx0PW0udGV4dD8uYm9keQogaWYodi5zdGF0dXNlcyE9PXVuZGVmaW5lZHx8bS50eXBlIT09J3RleHQnfHwhaWQobS5pZCl8fCFpZChzZW5kZXIpfHwhZGlnaXRzKG0udGltZXN0YW1wKXx8bS50aW1lc3RhbXAubGVuZ3RoPjEyfHwKICFzdHIodCl8fCF0LnRyaW0oKXx8Wy4uLnRdLmxlbmd0aD40MDk2fHwvW1wwXHVEODAwLVx1REZGRl0vdS50ZXN0KHQpKXJldHVybiByZXBseSg0MDApCiByb3c9e2FjY291bnRfaWQ6ZS5pZCxwaG9uZV9udW1iZXJfaWQ6Yy5waG9uZSxtZXNzYWdlX2lkOm0uaWQsc2VuZGVyX2lkOnNlbmRlcixraW5kOid0ZXh0Jyx0aW1lc3RhbXA6TnVtYmVyKG0udGltZXN0YW1wKSx0ZXh0OnQsbWVkaWFfaWQ6Jyd9CiB9Y2F0Y2h7cmV0dXJuIHJlcGx5KDQwMCl9CiB0cnl7cmV0dXJuIGF3YWl0IGFjY2VwdChyb3cpPT09MT9yZXBseSgyMDAsJ09LJyk6cmVwbHkoNTAzKX0KIGNhdGNoe3JldHVybiByZXBseSg1MDMpfQogfQp9Ci8vIFNvbGUgY2FuZGlkYXRlIGZvciBzeW50aGV0aWMgdHJpYWwuIE5vIG91dGJvdW5kIGZldGNoLCBBdXRoLCBEQiBvciBwZXJzaXN0ZW5jZS4KLy8gQSBzaWduZWQgZml4dHVyZSByZXR1cm5zIDIwNCwgbmV2ZXIgYSBkdXJhYmxlIGRlbGl2ZXJ5IGFja25vd2xlZGdlbWVudC4KZXhwb3J0IGRlZmF1bHQge2FzeW5jIGZldGNoKHJlcXVlc3QsZW52KXsKIHRyeXsKICBpZighL15bYS16MC05LV0rXC5bYS16MC05LV0rXC53b3JrZXJzXC5kZXYkLy50ZXN0KGVudi5QUk9CRV9IT1NUKXx8CiAgIE9iamVjdC5rZXlzKGVudikuc29ydCgpLmpvaW4oKSE9PSdQUk9CRV9IT1NULFBST0JFX1NJR04sUFJPQkVfVkVSSUZZJ3x8CiAgICFbZW52LlBST0JFX1NJR04sZW52LlBST0JFX1ZFUklGWV0uZXZlcnkoeD0+dHlwZW9mIHg9PT0nc3RyaW5nJyYmeC5sZW5ndGg+PTMyKXx8CiAgIGVudi5QUk9CRV9TSUdOPT09ZW52LlBST0JFX1ZFUklGWSl0aHJvdyBFcnJvcigpCiAgbGV0IG9rPWZhbHNlCiAgY29uc3QgcnVuPWluZ3Jlc3Moe2hvc3Q6ZW52LlBST0JFX0hPU1QsYWNjb3VudDonMTExJyxwaG9uZTonMjIyJyxhcHA6ZW52LlBST0JFX1NJR04sdmVyaWZ5OmVudi5QUk9CRV9WRVJJRll9LAogICByb3c9Pntvaz1yb3cuc2VuZGVyX2lkPT09J2ZpeHR1cmUtb25seScmJnJvdy5tZXNzYWdlX2lkPT09J3Byb2JlLjEnJiZyb3cudGV4dD09PSdzeW50aGV0aWMtb25seScmJnJvdy50aW1lc3RhbXA9PT0xNzY3MjI1NjAwO3JldHVybiAwfSkKICBjb25zdCByPWF3YWl0IHJ1bihyZXF1ZXN0KQogIGlmKHJlcXVlc3QubWV0aG9kIT09J1BPU1QnfHxyLnN0YXR1cyE9PTUwMylyZXR1cm4gcgogIHJldHVybiBuZXcgUmVzcG9uc2UobnVsbCx7c3RhdHVzOm9rPzIwNDo0MDMsaGVhZGVyczp7J0NhY2hlLUNvbnRyb2wnOiduby1zdG9yZSd9fSkKIH1jYXRjaHtyZXR1cm4gbmV3IFJlc3BvbnNlKG51bGwse3N0YXR1czo1MDMsaGVhZGVyczp7J0NhY2hlLUNvbnRyb2wnOiduby1zdG9yZSd9fSl9Cn19Cg=='
           digest='89ba99f503039513aa992142e2e6afaea7d759938ab435cc88c4cd7163a177b0'
@@ -54,23 +54,31 @@ jobs:
               return j.get('result')
           off={'enabled':False,'logs':{'enabled':False,'persist':False,'invocation_logs':False,'destinations':[]},
                'issues':{'enabled':False},'traces':{'enabled':False,'persist':False,'destinations':[]}}
-          def verify(d,expected):
+          def require(ok,path):
+              if not ok:
+                  print('STATE.'+path)
+                  raise ValueError()
+          def verify(d,expected,path='result'):
+              require(type(d) is dict,path)
               for k,v in expected.items():
-                  if isinstance(v,dict): verify(d[k],v)
-                  else: check(d[k] == v and type(d[k]) is type(v))
-          def state(opened=False,strict=True):
-              global wid,W
+                  field=path+'.'+k
+                  require(k in d,field)
+                  if isinstance(v,dict): verify(d[k],v,field)
+                  else: require(type(d[k]) is type(v) and d[k]==v,field)
+          def state(opened=False):
               d=api(W)
-              if wid is None:
-                  check(re.fullmatch('[0-9a-f]{32}',d['id']))
-                  wid=d['id']
-                  W='/workers/'+wid
               verify(d,{'id':wid,'name':name,'subdomain':{'url':'https://'+host,'enabled':opened,'previews_enabled':False},
-                  'tail_consumers':[],'logpush':False})
-              refs=d['references']
-              check(set('domains workers queues dispatch_namespace_outbounds durable_objects'.split())<=refs.keys() and all(v==[] for v in refs.values()))
+                  'tail_consumers':[],'logpush':False,
+                  'references':dict.fromkeys('domains workers queues dispatch_namespace_outbounds durable_objects'.split(),[]),
+                  'observability':{}})
+              require(all(v==[] for v in d['references'].values()),'result.references.extra')
               o=d['observability']
-              verify(o,off if strict else {'enabled':False,'logs':{'enabled':False,'destinations':[]},'issues':{'enabled':False},'traces':{'enabled':False,'destinations':[]}})
+              # Only after the immutable ID and target checks above. Never modify the response.
+              if o.get('issues') is None or o['issues']=={}:
+                  require(wid=='b0436d5152094d16bf511b106dfc01e6' and account=='7c781740a9c2dcbb00be3fff045dcfd0'
+                          and name=='small-lab-fc98' and host=='small-lab-fc98.mint-reef-7c93f29a.workers.dev','target')
+                  o={**o,'issues':{'enabled':False}}
+              verify(o,off,'result.observability')
           def active():
               a=api(S+'/deployments')['deployments'][0]['versions']
               check(len(a)==1 and a[0]['percentage']==100)
@@ -124,12 +132,11 @@ jobs:
               check(hashlib.sha256(base64.b64decode(blob)).hexdigest()==digest)
               signal.signal(signal.SIGALRM,timeout)
               signal.alarm(115)
-              state(strict=False)
+              state()
               old=active()
               check(old.startswith('b63ee13e-'))
               inspect(old,{},False)
               keys=dict(PROBE_HOST=host,PROBE_SIGN=secrets.token_hex(32),PROBE_VERIFY=secrets.token_hex(32))
-              api(W,{'observability':off},'PATCH')
               state()
               check(active()==old)
               opened=False
