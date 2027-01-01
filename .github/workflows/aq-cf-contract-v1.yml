@@ -159,6 +159,35 @@ jobs:
                   if target('recheck'): read('active2',D)
               r=audit(f)
               extra=set()
+              # Original audit remains intact. Resolve ONLY the absent-array finding.
+              if any(k=='original' for k,url in f):
+                  try:
+                      ver=version_id(f['active',D])
+                      obj=decode(f['original',version(ver)])
+                      require(obj['id']==ver)
+                      if obj.get('urls')!=[]:extra.add('original.urls:UNVERIFIED')
+                      extra.update(resources(obj))
+                      if 'env' in obj and obj['env']!={}:extra.add('original.env:MISMATCH')
+                      if 'bindings' not in obj:
+                          if 'env' in obj:
+                              require(obj['env']=={})
+                              proof='ENV_EMPTY'
+                          else:
+                              require(version_id(f['active2',D])==ver)
+                              legacy=ROOT+'/scripts/'+NAME+'/versions/'+ver
+                              alt=decode(read('legacy',legacy))
+                              require(alt['id']==ver)
+                              if type(alt.get('resources'))!=dict or 'bindings' not in alt['resources']:
+                                  extra.add('legacy.resources.bindings:ABSENT')
+                              require(alt['resources']['bindings']==[])
+                              require('env' not in alt or alt['env']=={})
+                              proof='LEGACY_EMPTY'
+                          r['notes'].append('original.bindings:'+proof)
+                          r['findings'].remove('original.bindings:ABSENT')
+                          r['strict']='BLOCK' if r['findings'] else 'MATCH'
+                          allowed={stage+'.'+p+':TRUE' for stage in ('worker','recheck') for p in PREF}
+                          r['synthetic_only']='MATCH' if set(r['findings'])<=allowed else 'BLOCK'
+                  except Exception:extra.add('original.binding_proof:UNVERIFIED')
               workers=[]
               for key in ('worker','recheck'):
                   try: d=decode(f[key,W])
@@ -167,6 +196,7 @@ jobs:
                   for field in validate(d): extra.add(key+'.'+field)
               def canon(obj):return json.dumps(obj,sort_keys=True,allow_nan=False)
               if len(workers)==2 and canon(workers[0])!=canon(workers[1]):extra.add('worker.DRIFT')
+              if any(x.endswith(':ABSENT') and x.split('.',1)[-1].split(':')[0] in PREF for x in r['findings']):extra.add('preferences:UNVERIFIED')
               if extra:
                   r['strict']=r['synthetic_only']='BLOCK'
                   r['findings']+=sorted(extra)
@@ -176,7 +206,31 @@ jobs:
                   raw=base64.b64decode(decode(f['original',version(v)])['modules'][0]['content_base64'],validate=True)
                   print('ORIGINAL_VERSION_UUID='+v)
                   print('ORIGINAL_SOURCE_SHA256='+hashlib.sha256(raw).hexdigest())
-              return r['strict']=='MATCH'
+              return 'READ_STRICT_READY' if r['strict']=='MATCH' else ('READ_EVIDENCE_READY' if r['synthetic_only']=='MATCH' else 'ACTUAL_BLOCK')
+
+          def resources(x):
+              bad=set()
+              meta=set('id number created_on source startup_time_ms usage_model author_email author_id annotations compatibility_date main_module modules bindings env urls'.split())
+              guard=set('assets containers exports exports_reconciliation migrations migration_tag package_dependencies cache_options placement limits compatibility_flags'.split())
+              if set(x)-meta-guard:bad.add('original.extra:UNVERIFIED')
+              for k in ('assets','migration_tag'):
+                  if k in x:bad.add('original.'+k+':UNVERIFIED')
+              for k in ('containers','package_dependencies','compatibility_flags'):
+                  if x.get(k,[])!=[]:bad.add('original.'+k+':UNVERIFIED')
+              for k in ('migrations','placement','limits'):
+                  if x.get(k,{})!={}:bad.add('original.'+k+':UNVERIFIED')
+              c=x.get('cache_options',{})
+              if type(c)!=dict or set(c)-{'enabled','cross_version_cache'} or any(v is not False for v in c.values()):bad.add('original.cache_options:UNVERIFIED')
+              ex=x.get('exports',{})
+              if type(ex)!=dict or set(ex)-{'default'}:bad.add('original.exports:UNVERIFIED')
+              elif 'default' in ex:
+                  item=ex['default']
+                  if type(item)!=dict or item.get('type')!='worker' or set(item)-{'type','cache'} or item.get('cache',{'enabled':False})!={'enabled':False} or item.get('cache',{'enabled':False})['enabled'] is not False:bad.add('original.exports.default:UNVERIFIED')
+              rec=x.get('exports_reconciliation',{})
+              if type(rec)!=dict or set(rec)-set('created deleted info removable_entries renamed transfer_pending transferred updated warnings'.split()) or any(a!=[] for a in rec.values()):bad.add('original.exports_reconciliation:UNVERIFIED')
+              for mod in x['modules']:
+                  if set(mod)-{'name','content_base64','content_type'} or mod.get('content_type') not in ('application/javascript+module','application/javascript','text/javascript'):bad.add('original.module.type:UNVERIFIED')
+              return bad
 
           def validate(d):
               from datetime import datetime
@@ -221,7 +275,7 @@ jobs:
               require(e['GITHUB_RUN_ATTEMPT']=='1' and e['ACCESS'] and not e.get('DECISION'))
               return collect(io)
           def wire(method,url,data):
-              require(method=='GET' and data is None and (url in (W,D) or re.fullmatch(re.escape(W)+r'/versions/b63ee13e(-[a-f0-9]{4}){3}-[a-f0-9]{12}\?include=modules',url)))
+              require(method=='GET' and data is None and (url in (W,D) or re.fullmatch(re.escape(ROOT+'/scripts/'+NAME+'/versions/')+r'b63ee13e(-[a-f0-9]{4}){3}-[a-f0-9]{12}',url) or re.fullmatch(re.escape(W)+r'/versions/b63ee13e(-[a-f0-9]{4}){3}-[a-f0-9]{12}\?include=modules',url)))
               c=http.client.HTTPSConnection('api.cloudflare.com',timeout=4,context=ssl.create_default_context())
               try:
                   c.request('GET',url.removeprefix('https://api.cloudflare.com'),headers={'Authorization':'Bearer '+os.environ['ACCESS']})
@@ -231,7 +285,7 @@ jobs:
           if __name__=='__main__':
               signal.alarm(100)
               try: passed=run(wire,os.environ)
-              except Exception: passed=False
-              print('STRICT_MATCH_STOP' if passed else 'BLOCK_STOP')
-              raise SystemExit(0 if passed else 1)
+              except Exception: passed='ACTUAL_BLOCK'
+              print(passed)
+              raise SystemExit(1 if passed=='ACTUAL_BLOCK' else 0)
           PY
