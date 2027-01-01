@@ -1,0 +1,2 @@
+Isolated HTTPS probe, fresh protected run only.
+The reviewed workflow is unchanged. No credentials or configuration are stored here.
