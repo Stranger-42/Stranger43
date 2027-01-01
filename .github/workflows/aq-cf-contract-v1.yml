@@ -1,0 +1,237 @@
+name: Worker contract review
+on:
+  push:
+    branches: [aq-cf-contract-v1]
+permissions: {}
+concurrency:
+  group: aq-cf-contract-v1
+  cancel-in-progress: false
+jobs:
+  contract:
+    if: github.repository == 'Stranger-42/Stranger43' && github.ref == 'refs/heads/aq-cf-contract-v1' && github.run_attempt == 1
+    environment: aq-cf-contract-v1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - shell: bash
+        env:
+          PIN: ${{ vars.REVIEWED_SHA }}
+          ACCESS: ${{ secrets.CF_CONTRACT_TOKEN }}
+        run: |
+          python3 -I - <<'PY'
+          """Offline GET transcript checker. No transport, credentials, or deployment capability."""
+          import base64,json,re
+          ROOT='https://api.cloudflare.com/client/v4/accounts/7c781740a9c2dcbb00be3fff045dcfd0/workers'
+          ID='b0436d5152094d16bf511b106dfc01e6'
+          NAME='small-lab-fc98'
+          URL='https://small-lab-fc98.mint-reef-7c93f29a.workers.dev'
+          W=ROOT+'/workers/'+ID
+          D=ROOT+'/scripts/'+NAME+'/deployments'
+          def version(v): return W+'/versions/'+v+'?include=modules'
+          REF='domains workers queues dispatch_namespace_outbounds durable_objects'.split()
+          OBS=dict(enabled=False,logs=dict(enabled=False,persist=False,invocation_logs=False,destinations=[]),
+                   traces=dict(enabled=False,persist=False,destinations=[]),issues=dict(enabled=False))
+          EXPECT=dict(id=ID,name=NAME,subdomain=dict(url=URL,enabled=False,previews_enabled=False),
+                      tail_consumers=[],logpush=False,references=dict.fromkeys(REF,[]),observability=OBS)
+          PREF={'observability.'+k for k in ('logs.persist','logs.invocation_logs','traces.persist')}
+          MISS=object()
+          def unique(pairs):
+              d=dict(pairs)
+              if len(d)!=len(pairs): raise ValueError
+              return d
+          def audit(frames):
+              # Keys (stage, exact URL); values (HTTP status, bytes). Fixed diagnostic labels only.
+              bad=set()
+              notes=set()
+              def flag(p,c='MISMATCH'): bad.add((p,c))
+              def field(d,k,t,p):
+                  x=d.get(k,MISS)
+                  if x is MISS: flag(p,'ABSENT')
+                  elif type(x) not in (t if isinstance(t,tuple) else (t,)): flag(p,'INVALID_TYPE')
+                  else: return x
+                  return MISS
+              def verify(d,s,p):
+                  for k,v in s.items():
+                      path=p+'.'+k
+                      x=field(d,k,type(v),path)
+                      if x is MISS: continue
+                      if type(v)==dict: verify(x,v,path)
+                      elif x!=v: flag(path,'TRUE' if x is True else 'MISMATCH')
+              def get(p,url):
+                  if (p,url) not in frames: flag(p,'ABSENT'); return
+                  try:
+                      status,b=frames[p,url]
+                      if type(status)!=int or status!=200: flag(p+'.http'); return
+                      if type(b)!=bytes or len(b)>262144: flag(p+'.body'); return
+                      j=json.loads(b.decode(),object_pairs_hook=unique,parse_constant=lambda _:int('invalid'))
+                  except Exception: flag(p+'.json','INVALID_TYPE'); return
+                  if type(j)!=dict: flag(p,'INVALID_TYPE'); return
+                  verify(j,dict(success=True,errors=[]),p)
+                  r=field(j,'result',dict,p+'.result')
+                  if r is not MISS and j.get('success') is True and j.get('errors')==[]: return r
+              def state(p):
+                  d=get(p,W)
+                  if d is None: return False
+                  sub=d.get('subdomain')
+                  pinned=d.get('id')==ID and d.get('name')==NAME and type(sub)==dict and sub.get('url')==URL
+                  o=d.get('observability')
+                  if pinned and type(o)==dict and o.get('issues') in (None,{}):
+                      notes.add(p+'.observability.issues:PINNED_EXCEPTION')
+                      d={**d,'observability':{**o,'issues':dict(enabled=False)}}
+                  verify(d,EXPECT,p)
+                  r=d.get('references')
+                  if type(r)==dict and any(v!=[] for k,v in r.items() if k not in REF): flag(p+'.references.extra')
+                  return pinned
+              def one(d,k,p,history=False):
+                  a=field(d,k,list,p)
+                  if a is MISS: return
+                  if not a or (not history and len(a)!=1): flag(p); return
+                  if type(a[0])!=dict: flag(p,'INVALID_TYPE'); return
+                  return a[0]
+              def active(p):
+                  d=get(p,D)
+                  if d is None: return
+                  h=one(d,'deployments',p+'.deployments',True)
+                  if h is None: return
+                  x=one(h,'versions',p+'.versions')
+                  if x is None: return
+                  n=field(x,'percentage',(int,float),p+'.percentage')
+                  v=field(x,'version_id',str,p+'.version_id')
+                  if n is not MISS and n!=100: flag(p+'.percentage')
+                  if v is MISS: return
+                  if not re.fullmatch('b63ee13e(-[a-f0-9]{4}){3}-[a-f0-9]{12}',v): flag(p+'.version_id'); return
+                  if n==100: return v
+              def inspect(v):
+                  d=get('original',version(v))
+                  if d is None: return
+                  verify(d,dict(id=v,bindings=[],main_module='worker.js'),'original')
+                  m=one(d,'modules','original.modules')
+                  if m is None: return
+                  verify(m,dict(name='worker.js'),'original.module')
+                  x=field(m,'content_base64',str,'original.module.content')
+                  if x is MISS: return
+                  try: raw=base64.b64decode(x,validate=True).decode()
+                  except Exception: flag('original.module.content'); return
+                  clean=re.sub(r'/\*.*?\*/|//[^\n]*','',raw,flags=re.S)
+                  if not re.fullmatch(r"""\s*export\s+default\s*\{\s*async\s+fetch\s*\(\s*request\s*,\s*env\s*,\s*ctx\s*\)\s*\{\s*console\.info\(\{\s*message:\s*'Hello World Worker received a request!'\s*\}\);\s*return new Response\('Hello World!'\);\s*\},?\s*\};?\s*""",clean): flag('original.module.template')
+              if state('worker'):
+                  v=active('active')
+                  if v: inspect(v)
+                  else: notes.add('original:UNVERIFIED')
+                  if state('recheck'):
+                      if active('active2')!=v: flag('active2.stability')
+                  else: notes.add('active2:UNVERIFIED')
+              else: notes.add('downstream:UNVERIFIED')
+              hard=[p for p,c in bad if not (p.partition('.')[2] in PREF and c in ('TRUE','ABSENT'))]
+              return dict(strict='BLOCK' if bad else 'MATCH',synthetic_only='BLOCK' if hard else 'MATCH',
+                          findings=sorted(p+':'+c for p,c in bad),notes=sorted(notes))
+
+          import os,ssl,http.client,hashlib,signal
+          def require(ok):
+              if not ok: raise ValueError
+          def decode(frame):
+              s,b=frame
+              require(s==200 and len(b)<=262144)
+              j=json.loads(b.decode(),object_pairs_hook=unique,parse_constant=lambda _:require(False))
+              require(j['success'] is True and j['errors']==[] and type(j['result']) is dict)
+              return j['result']
+          def version_id(frame):
+              a=decode(frame)['deployments'][0]['versions']
+              require(len(a)==1 and type(a[0]['percentage']) in (int,float) and a[0]['percentage']==100)
+              v=a[0]['version_id']
+              require(re.fullmatch('b63ee13e(-[a-f0-9]{4}){3}-[a-f0-9]{12}',v))
+              return v
+          def collect(io):
+              f={}
+              def read(k,url):
+                  try: f[k,url]=io('GET',url,None)
+                  except Exception: return None
+                  return f[k,url]
+              def target(k):
+                  try:
+                      r=decode(read(k,W))
+                      return r['id']==ID and r['name']==NAME and r['subdomain']['url']==URL
+                  except Exception:return False
+              if target('worker'):
+                  try: v=version_id(read('active',D))
+                  except Exception: pass
+                  else: read('original',version(v))
+                  if target('recheck'): read('active2',D)
+              r=audit(f)
+              extra=set()
+              workers=[]
+              for key in ('worker','recheck'):
+                  try: d=decode(f[key,W])
+                  except Exception:continue
+                  workers.append(d)
+                  for field in validate(d): extra.add(key+'.'+field)
+              def canon(obj):return json.dumps(obj,sort_keys=True,allow_nan=False)
+              if len(workers)==2 and canon(workers[0])!=canon(workers[1]):extra.add('worker.DRIFT')
+              if extra:
+                  r['strict']=r['synthetic_only']='BLOCK'
+                  r['findings']+=sorted(extra)
+              print(json.dumps(r,sort_keys=True))
+              if r['synthetic_only']=='MATCH':
+                  v=version_id(f['active',D])
+                  raw=base64.b64decode(decode(f['original',version(v)])['modules'][0]['content_base64'],validate=True)
+                  print('ORIGINAL_VERSION_UUID='+v)
+                  print('ORIGINAL_SOURCE_SHA256='+hashlib.sha256(raw).hexdigest())
+              return r['strict']=='MATCH'
+
+          def validate(d):
+              from datetime import datetime
+              bad=set()
+              def keys(obj,allowed,p):
+                  if type(obj)!=dict: bad.add(p+':INVALID_TYPE');return False
+                  if set(obj)-set(allowed):bad.add(p+'.extra:MISMATCH')
+                  return True
+              if not keys(d,set(EXPECT)|{'created_on','deployed_on','updated_on','tags','previews_base_config'},'result'):return bad
+              for k in ('created_on','deployed_on','updated_on'):
+                  if k in d:
+                      try:require(datetime.fromisoformat(d[k].replace('Z','+00:00')).tzinfo is not None)
+                      except Exception:bad.add(k+':INVALID_TYPE')
+              if d.get('tags',[])!=[]:bad.add('tags:MISMATCH')
+              keys(d.get('references'),REF,'references')
+              sub=d.get('subdomain')
+              if keys(sub,set(EXPECT['subdomain'])|{'preview_url_suffix'},'subdomain'):
+                  if 'preview_url_suffix' in sub and sub['preview_url_suffix']!='-'+URL[8:]:bad.add('subdomain.preview_url_suffix:MISMATCH')
+              preview=d.get('previews_base_config',{})
+              if keys(preview,{'env','logpush','tail_consumers','observability'},'previews_base_config'):
+                  for k,empty in [('env',{}),('logpush',False),('tail_consumers',[])]:
+                      val=preview.get(k,empty)
+                      if type(val)!=type(empty) or val!=empty:bad.add('previews_base_config.'+k+':MISMATCH')
+                  if 'observability' in preview and preview['observability']!={}:bad.add('previews_base_config.observability:MISMATCH')
+              o=d.get('observability')
+              if not keys(o,set(OBS)|{'head_sampling_rate','redact_query_string'},'observability'):return bad
+              if type(o.get('redact_query_string',False))!=bool:bad.add('observability.redact_query_string:INVALID_TYPE')
+              if o.get('issues') is not None:keys(o['issues'],{'enabled'},'observability.issues')
+              for k in ('','logs','traces'):
+                  node=o.get(k) if k else o
+                  p='observability'+('.'+k if k else '')
+                  if k and not keys(node,set(OBS[k])|{'head_sampling_rate'}|({'propagation_policy'} if k=='traces' else set()),p):continue
+                  if k=='traces' and node.get('propagation_policy','authenticated')!='authenticated':bad.add(p+'.propagation_policy:MISMATCH')
+                  rate=node.get('head_sampling_rate',1)
+                  if type(rate) not in (int,float) or not 0<=rate<=1:bad.add(p+'.head_sampling_rate:INVALID_TYPE')
+              return bad
+
+          def run(io,e):
+              sha=e['PIN']
+              require(re.fullmatch('[0-9a-f]{40}',sha) and sha==e['GITHUB_SHA']==e['GITHUB_WORKFLOW_SHA'])
+              require(e['GITHUB_WORKFLOW_REF']=='Stranger-42/Stranger43/.github/workflows/aq-cf-contract-v1.yml@refs/heads/aq-cf-contract-v1')
+              require(e['GITHUB_RUN_ATTEMPT']=='1' and e['ACCESS'] and not e.get('DECISION'))
+              return collect(io)
+          def wire(method,url,data):
+              require(method=='GET' and data is None and (url in (W,D) or re.fullmatch(re.escape(W)+r'/versions/b63ee13e(-[a-f0-9]{4}){3}-[a-f0-9]{12}\?include=modules',url)))
+              c=http.client.HTTPSConnection('api.cloudflare.com',timeout=4,context=ssl.create_default_context())
+              try:
+                  c.request('GET',url.removeprefix('https://api.cloudflare.com'),headers={'Authorization':'Bearer '+os.environ['ACCESS']})
+                  r=c.getresponse()
+                  return r.status,r.read(262145)
+              finally:c.close()
+          if __name__=='__main__':
+              signal.alarm(100)
+              try: passed=run(wire,os.environ)
+              except Exception: passed=False
+              print('STRICT_MATCH_STOP' if passed else 'BLOCK_STOP')
+              raise SystemExit(0 if passed else 1)
+          PY
